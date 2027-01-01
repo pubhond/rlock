@@ -414,6 +414,9 @@ func (m Manager) seal(ctx context.Context, c Config, s *state, conn connection) 
 		if _, err := conn.ask(limited, "scrub"); err != nil {
 			return fmt.Errorf("Docker could not be cleaned: %w", err)
 		}
+		if err := c.forgetModules(limited, conn); err != nil {
+			return fmt.Errorf("the Go modules that were sent along could not be removed: %w", err)
+		}
 		if err := conn.root(limited, "/usr/local/sbin/rlock-seal", strconv.Itoa(minutes), s.Volume); err != nil {
 			return fmt.Errorf("the downloads could not be copied: %w", err)
 		}

@@ -72,6 +72,8 @@ with world() as state:
         )
     elif action == "scrub":
         jobs.clear()
+    elif action == "sh":
+        state["script"] = said
     elif action == "poweroff":
         terminate(state, running[0])
     elif action not in ("begin", "rlock-seal"):

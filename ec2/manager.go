@@ -143,7 +143,7 @@ func (m Manager) save(s *state) error { return writeJSON(m.statePath(), s) }
 func (m Manager) forget(s *state) error {
 	paths := []string{filepath.Join(m.dir(), adhocKey), filepath.Join(m.dir(), adhocKey+".pub")}
 	if s != nil && s.Instance != "" {
-		paths = append(paths, filepath.Join(m.dir(), s.Instance+".hosts"))
+		paths = append(paths, filepath.Join(m.dir(), s.Instance+".hosts"), filepath.Join(m.dir(), s.Instance+".modules"))
 	}
 	if c, err := Load(m.Global); err == nil && c.Adhoc != nil {
 		paths = append(paths, filepath.Join(filepath.Dir(m.Global), "ec2.json"))

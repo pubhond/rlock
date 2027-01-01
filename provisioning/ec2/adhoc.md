@@ -16,7 +16,7 @@ While the worker is up, a job of an approved project that waits for the `heavy` 
 |---|---|
 | **Goes along** | The checkout, and scripts and other files outside it that the command names, such as in `/tmp`. Paths are translated both ways |
 | **Comes back** | Created and changed files, except those that Git ignores. A file that changed here meanwhile is left alone, and the worker's version is kept with the results. Files that the job deleted stay here |
-| **Stays here** | Jobs that need Git history, Go jobs that need a private module (`go env GOPRIVATE`) that is not vendored, commits, `gh` or a container on this machine, programs that the worker lacks, everything that `remote.json` keeps off the PC, jobs that get something on standard input, jobs behind another one of the same worktree, and jobs with `-alone`, `-must-finish`, `-resource`, `-detach` or `-target here` |
+| **Stays here** | Jobs that need Git history, Go jobs that need a private module (`go env GOPRIVATE`) that is not vendored and that you do not [send along](#private-packages), commits, `gh` or a container on this machine, programs that the worker lacks, everything that `remote.json` keeps off the PC, jobs that get something on standard input, jobs behind another one of the same worktree, and jobs with `-alone`, `-must-finish`, `-resource`, `-detach` or `-target here` |
 | **Comes back to the queue** | A job whose worker disappears, that `down` cancels, or that misses a program there. It gets its old place |
 
 - `-target here` keeps a job here. `-target local` only rules out the PC, so such a job can move too. `"targets": {"ec2": {"allow": false}}` in `config.json` stops all moves.
@@ -26,6 +26,36 @@ While the worker is up, a job of an approved project that waits for the `heavy` 
 - A job that needs a service on this machine, such as a database on `localhost`, fails there. Keep it here with `-target here` or a `local` pattern in `remote.json`.
 - Login files and hidden folders in your home folder never go along. A job that names one stays here.
 - The worker runs Linux. A job that fails there says so, with the command that repeats it here.
+
+## Private packages
+
+A worker has no login for your private repositories or registries, and it should not get one. Instead, rlock can send the packages themselves. It sends none until you list them in [`remote.json`](../../docs/configuration.md#remotejson):
+
+```json
+{
+  "projects": {
+    "/absolute/path/to/approved/git/checkout": {
+      "send_go_modules": ["github.com/acme/*"],
+      "send_folders": {"PIP_FIND_LINKS": "/absolute/path/to/wheels"}
+    }
+  }
+}
+```
+
+- **Go:** `send_go_modules` takes patterns as in `GOPRIVATE`. rlock copies the versions that `go.mod` and `go.sum` name from the module cache of this machine, and Go on the worker reads them from there through `GOPROXY`. Your `go.mod` stays as it is, and Go still checks `go.sum`. If a version is not in the cache, run `go mod download` first.
+- **Everything else:** `send_folders` sends a folder with every job and sets a variable to the place of the copy. Use the variable that your package manager reads, and keep the folder small:
+
+| Tool | Variable | Folder with |
+|---|---|---|
+| pip | `PIP_FIND_LINKS` | wheels, from `pip download` or `pip wheel` |
+| uv | `UV_FIND_LINKS` | wheels |
+| anything that a script of yours installs | a name that you choose | what the script needs |
+
+- A folder with a login file, such as `.npmrc`, or with a symbolic link is refused.
+- The copies are deleted when the job ends. Go keeps unpacked modules in its cache, so rlock removes those before it makes the snapshot. What a job builds from them stays on the worker until that is deleted. On a [worker that you keep](setup.md), the modules stay in its cache.
+- Every other job on the same worker can read them, because [jobs are not separated](../../SECURITY.md#what-rlock-does-not-protect-against). Do not list a package that the other projects on the worker may not see.
+- An image that a job builds does not get them by itself. Pass them on as your Dockerfile expects, such as with `--build-context`.
+- This is for EC2. A [second computer](../../docs/pc.md) can have a login of its own.
 
 ## What happens afterwards
 
@@ -38,7 +68,7 @@ While the worker is up, a job of an approved project that waits for the `heavy` 
 | You are signed out of AWS | Results are still collected and the worker deletes itself. A notification asks you to sign in, so that the security group can go too |
 
 - `rlock ec2 down` refuses while jobs run or wait there. `-force` cancels them. It also deletes a worker that does not answer or whose results cannot be fetched, and lists the jobs that are lost.
-- The snapshot holds downloads only: npm, Playwright browsers, Go modules, Docker images that were pulled, and the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint and agent-browser). A new worker installs those tools only if the snapshot lacks them or the versions in `tools.sh` changed. The disk it is made of never held project files. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
+- The snapshot holds downloads only: npm, Playwright browsers, Go modules, Docker images that were pulled, and the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint and agent-browser). A new worker installs those tools only if the snapshot lacks them or the versions in `tools.sh` changed. The disk it is made of never held project files or [private packages](#private-packages) that rlock sent. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
 - The system `python3` of a worker has `openpyxl`, for tests that read or write Excel files.
 - The log of the clean-up is `~/.local/state/rlock/ec2-cleanup.log`.
 

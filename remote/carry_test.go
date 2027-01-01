@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -306,6 +308,99 @@ func TestCarryStaysForAPrivateModule(t *testing.T) {
 			c, why := s.carry(t, tc.args...)
 			if strings.Contains(why, "example.com/ours/lib") != tc.stays || (c == nil) != tc.stays {
 				t.Errorf("carry = %v, why = %q, want it to stay: %v", c != nil, why, tc.stays)
+			}
+		})
+	}
+}
+
+func TestCarrySendsPrivatePackages(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("GOPRIVATE", "example.com/ours/*")
+	t.Setenv("GOMODCACHE", cache)
+	t.Setenv("GOFLAGS", "")
+	put(t, cache, map[string]string{
+		"cache/download/example.com/ours/!lib/@v/v1.2.3.info":  "info",
+		"cache/download/example.com/ours/!lib/@v/v1.2.3.mod":   "mod",
+		"cache/download/example.com/ours/!lib/@v/v1.2.3.zip":   "zip",
+		"cache/download/example.com/ours/!lib/@v/v1.0.0.zip":   "an older version",
+		"cache/download/example.com/ours/deep/@v/v0.1.0.mod":   "only its requirements",
+		"cache/download/example.com/theirs/lib/@v/v1.0.0.zip":  "not ours",
+		"cache/download/example.com/ours/other/@v/v1.0.0.lock": "",
+	})
+	wheels := t.TempDir()
+	put(t, wheels, map[string]string{"acme-1.0-py3-none-any.whl": "wheel"})
+	secrets := t.TempDir()
+	put(t, secrets, map[string]string{"sub/.npmrc": "token"})
+	goFiles := map[string]string{
+		"api/go.mod": "module app\n\ngo 1.26\n\nrequire (\n\texample.com/ours/Lib v1.2.3\n\texample.com/theirs/lib v1.0.0\n)\n",
+		"api/go.sum": "example.com/ours/Lib v1.2.3 h1:x=\nexample.com/ours/Lib v1.2.3/go.mod h1:x=\nexample.com/ours/deep v0.1.0/go.mod h1:x=\nexample.com/theirs/lib v1.0.0 h1:x=\n",
+	}
+	sent := []string{
+		"go-modules/example.com/ours/!lib/@v/v1.2.3.info", "go-modules/example.com/ours/!lib/@v/v1.2.3.mod",
+		"go-modules/example.com/ours/!lib/@v/v1.2.3.zip", "go-modules/example.com/ours/deep/@v/v0.1.0.mod",
+	}
+	ours := []string{"example.com/ours/*"}
+	goEnv := map[string]string{"GOPROXY": "file:///job/rlock-packages/go-modules,https://proxy.golang.org,direct", "GONOPROXY": "none", "GONOSUMDB": "example.com/ours/*"}
+	for name, tc := range map[string]struct {
+		settings map[string]any
+		files    map[string]string
+		args     []string
+		env      map[string]string
+		why      string
+		sent     []string
+		modules  []string
+		wantEnv  map[string]string
+		fails    bool
+	}{
+		"approved": {settings: map[string]any{"send_go_modules": ours}, files: goFiles, args: []string{"go", "test", "./..."}, sent: sent, modules: []string{"example.com/ours/Lib@v1.2.3", "example.com/ours/deep@v0.1.0"}, wantEnv: goEnv},
+		"a proxy of its own": {settings: map[string]any{"send_go_modules": ours, "forward_env": []string{"GOPROXY"}}, files: goFiles, args: []string{"go", "test", "./..."}, env: map[string]string{"GOPROXY": "https://proxy.example.com"}, sent: sent, modules: []string{"example.com/ours/Lib@v1.2.3", "example.com/ours/deep@v0.1.0"},
+			wantEnv: map[string]string{"GOPROXY": "file:///job/rlock-packages/go-modules,https://proxy.example.com", "GONOPROXY": "none", "GONOSUMDB": "example.com/ours/*"}},
+		"not approved":          {settings: map[string]any{"send_go_modules": []string{"example.com/another/*"}}, files: goFiles, args: []string{"go", "test", "./..."}, why: "send_go_modules"},
+		"no Go in the job":      {settings: map[string]any{"send_go_modules": ours}, files: goFiles, args: []string{"npx", "vitest", "run"}},
+		"not in the cache":      {settings: map[string]any{"send_go_modules": ours}, files: map[string]string{"api/go.mod": "module app\n\ngo 1.26\n\nrequire example.com/ours/other v1.0.0\n"}, args: []string{"go", "vet", "./..."}, why: "go mod download"},
+		"a replaced module":     {settings: map[string]any{"send_go_modules": ours}, files: map[string]string{"api/go.mod": "module app\n\ngo 1.26\n\nrequire example.com/public/lib v1.0.0\n\nreplace example.com/public/lib => example.com/ours/Lib v1.2.3\n"}, args: []string{"go", "vet", "./..."}, sent: sent[:3], modules: []string{"example.com/ours/Lib@v1.2.3"}, wantEnv: goEnv},
+		"a folder":              {settings: map[string]any{"send_folders": map[string]string{"PIP_FIND_LINKS": wheels}}, args: []string{"pytest"}, sent: []string{"PIP_FIND_LINKS/acme-1.0-py3-none-any.whl"}, wantEnv: map[string]string{"PIP_FIND_LINKS": "/job/rlock-packages/PIP_FIND_LINKS"}},
+		"a folder that is gone": {settings: map[string]any{"send_folders": map[string]string{"PIP_FIND_LINKS": "/no/such/folder"}}, args: []string{"pytest"}, why: "no folder"},
+		"no variable name":      {settings: map[string]any{"send_folders": map[string]string{"../x": wheels}}, args: []string{"pytest"}, why: "name of a variable"},
+		"a folder with a login": {settings: map[string]any{"send_folders": map[string]string{"NPM_CONFIG_CACHE": secrets}}, args: []string{"npm", "test"}, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			s := newSite(t, tc.settings)
+			put(t, s.repo, tc.files)
+			c, why := s.carry(t, tc.args...)
+			if !strings.Contains(why, tc.why) || (why == "") != (tc.why == "") {
+				t.Fatalf("why = %q, want %q", why, tc.why)
+			}
+			if c == nil {
+				return
+			}
+			dst, env := t.TempDir(), map[string]string{}
+			if v, ok := tc.env["GOPROXY"]; ok {
+				env["GOPROXY"] = v
+			}
+			modules, err := c.Packages(dst, "/job", env)
+			if (err != nil) != tc.fails {
+				t.Fatalf("err = %v, want one: %v", err, tc.fails)
+			}
+			if tc.fails {
+				return
+			}
+			if !slices.Equal(modules, tc.modules) || !maps.Equal(env, tc.wantEnv) {
+				t.Errorf("modules = %q, env = %q, want %q and %q", modules, env, tc.modules, tc.wantEnv)
+			}
+			var got []string
+			root := filepath.Join(dst, "rlock-packages")
+			filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					got = append(got, strings.TrimPrefix(p, root+"/"))
+				}
+				return nil
+			})
+			if !slices.Equal(got, tc.sent) {
+				t.Errorf("sent = %q, want %q", got, tc.sent)
 			}
 		})
 	}

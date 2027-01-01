@@ -400,6 +400,48 @@ func TestRetireResumes(t *testing.T) {
 	w.clean()
 }
 
+func TestRetireRemovesModulesFirst(t *testing.T) {
+	for name, tc := range map[string]struct {
+		modules string
+		fail    map[string]string
+		made    bool
+	}{
+		"removed":        {modules: "example.com/ours/Lib@v1.2.3\nexample.com/ours/Lib@v1.2.3\n", made: true},
+		"removal fails":  {modules: "example.com/ours/Lib@v1.2.3\n", fail: map[string]string{"ssh sh": "disk error"}},
+		"unusable name":  {modules: "../../x@v1\n"},
+		"without a name": {modules: "@v1\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRunning(t, map[string]any{"fail": tc.fail})
+			c, err := ec2.Load(w.manager.Global)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list := "config/ec2/" + c.Instance + ".modules"
+			writeFiles(t, w.dir, map[string]string{list: tc.modules})
+			w.idle(time.Hour)
+			w.tidy()
+			w.clean()
+			if made := w.cloud().calls("create-snapshot") == 1; made != tc.made {
+				t.Errorf("snapshot made = %v, want %v", made, tc.made)
+			}
+			if _, err := os.Stat(filepath.Join(w.dir, list)); !os.IsNotExist(err) {
+				t.Errorf("the list of modules is still there: %v", err)
+			}
+			if !tc.made {
+				return
+			}
+			w.order("ssh drain", "ssh sh", "ssh rlock-seal", "create-snapshot")
+			script, _ := w.raw()["script"].(string)
+			for _, dir := range []string{"'example.com/ours/!lib@v1.2.3'", "'cache/download/example.com/ours/!lib/@v'"} {
+				if strings.Count(script, "rm -rf "+dir) != 1 {
+					t.Errorf("%s is not removed once by\n%s", dir, script)
+				}
+			}
+		})
+	}
+}
+
 func TestRetireWithoutSnapshot(t *testing.T) {
 	for name, changes := range map[string]map[string]any{
 		"cleaning fails": {"fail": map[string]string{"ssh scrub": "docker did not answer"}},
