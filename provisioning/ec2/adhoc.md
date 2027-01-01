@@ -92,6 +92,25 @@ A new AWS account may use 5 vCPUs of Spot instances, and the types below have 32
 }
 ```
 
+### arm64 workers
+
+Graviton types, such as `c8g.8xlarge`, have an arm64 processor. To allow them, give `ami` an image for each processor and add the types:
+
+```json
+{
+  "ami": {"x86_64": "ami-REPLACE", "arm64": "ami-REPLACE"},
+  "types": ["c7i.8xlarge", "c8g.8xlarge"]
+}
+```
+
+- [Setup](setup.md#1-choose-the-account-and-network) shows how to find the image. For arm64, write `arm64` instead of `amd64` in the name.
+- `up` still takes the best capacity rating first and the lowest price second. To get an arm64 worker for certain, list only those types.
+- Each processor has a snapshot of its own. A snapshot without the tag `RlockArch` counts as x86_64.
+- Jobs get the Linux arm64 build of their packages and images. Keep a job that needs x86, such as one with Microsoft Edge or with an image for amd64 only, on this machine with a `local` pattern in [`remote.json`](../../docs/configuration.md#remotejson).
+- If your permissions name instance types or images, add the new ones there too.
+
+### Permissions
+
 The profile needs these EC2 actions. Limit those that change something to your region and, where AWS allows it, to what has the tag `ManagedBy=rlock`. [Setup](setup.md#1-choose-the-account-and-network) has more on the account, the quota for Spot instances and the prices.
 
 | For | Actions |

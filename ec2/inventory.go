@@ -26,7 +26,7 @@ func (l tagList) get(key string) string {
 
 type item struct {
 	kind, id, state string
-	made            string
+	made, arch      string
 	bytes           int64
 	ours            bool
 }
@@ -131,7 +131,7 @@ func (c Config) inventory(ctx context.Context) (inventory, error) {
 	}
 	for _, s := range answer.Snapshots {
 		i := add("snapshot", s.SnapshotId, s.State, s.Tags)
-		i.made, i.bytes = s.StartTime, s.FullSnapshotSizeInBytes
+		i.made, i.bytes, i.arch = s.StartTime, s.FullSnapshotSizeInBytes, cmp.Or(s.Tags.get(archTag), archX86)
 	}
 	return all, nil
 }
@@ -147,8 +147,8 @@ func (c Config) refuseUnknown(ctx context.Context) error {
 	return nil
 }
 
-func (all inventory) snapshots() []item {
-	found := all.of("snapshot", true, "completed")
+func (all inventory) snapshots(arch string) []item {
+	found := slices.DeleteFunc(all.of("snapshot", true, "completed"), func(i item) bool { return i.arch != arch })
 	slices.SortFunc(found, func(a, b item) int { return cmp.Compare(b.made, a.made) })
 	return found
 }

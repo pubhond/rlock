@@ -420,7 +420,7 @@ func (m Manager) seal(ctx context.Context, c Config, s *state, conn connection) 
 		if err := conn.root(limited, "/usr/local/sbin/rlock-seal", strconv.Itoa(minutes), s.Volume); err != nil {
 			return fmt.Errorf("the downloads could not be copied: %w", err)
 		}
-		raw, err := c.aws(ctx, "ec2", "create-snapshot", "--volume-id", s.Volume, "--description", "Downloads of an ad hoc rlock worker", "--tag-specifications", tagSpec("snapshot"))
+		raw, err := c.aws(ctx, "ec2", "create-snapshot", "--volume-id", s.Volume, "--description", "Downloads of an ad hoc rlock worker", "--tag-specifications", tagSpec("snapshot", tag{archTag, cmp.Or(s.Arch, archX86)}))
 		if err != nil {
 			return err
 		}
@@ -499,7 +499,7 @@ func (m Manager) finish(ctx context.Context, c Config, s *state) error {
 	saved := "no new snapshot (" + s.Problem + ")"
 	if s.Problem == "" {
 		saved = "snapshot saved"
-		for _, snapshot := range all.of("snapshot", true, "completed") {
+		for _, snapshot := range all.snapshots(cmp.Or(s.Arch, archX86)) {
 			if snapshot.id == s.Snapshot {
 				if size := snapshot.bytes >> 30; size > 0 {
 					saved += fmt.Sprintf(" (%d GB)", size)

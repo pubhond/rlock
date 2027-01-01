@@ -156,10 +156,7 @@ def archive(root, report, module, batch, part, revision):
         raise ValueError("invalid report name")
     path = root / "gremlins/ec2" / batch / (part + ".json")
     save(path, report)
-    save(
-        path.with_suffix(".source.json"),
-        {"revision": revision, "platform": "linux/amd64"},
-    )
+    save(path.with_suffix(".source.json"), {"revision": revision})
 
 
 def main(args):
