@@ -501,7 +501,7 @@ func pages(s, mine setup) []page {
 		},
 		{
 			name: "job collect", short: "copy the files of a finished job back", usage: []string{"job collect <job_id> [-clean] [-json]"}, needs: []need{needJobs},
-			text:     []string{"Changed files go into the checkout that the job was sent from, and its log and artifacts into .rlock-artifacts there. A file that changed here in the meantime is left alone."},
+			text:     []string{"Changed files go into the checkout that the job was sent from, and its log and artifacts into .rlock-artifacts there. A file that changed here in the meantime is left alone, and so is a file that configures an agent, such as CLAUDE.md. rlock prints where the other version is."},
 			examples: []example{{"job collect " + anyJob + " -clean", "copy everything, then remove the job from the machine that ran it"}},
 		},
 		{

@@ -114,7 +114,7 @@ flowchart TD
 
 - rlock prints where a command goes and why. With `-target here`, `pc`, `ec2` or `runpod`, you choose the place yourself.
 - Only projects that you list are sent to another machine. Known secret files, such as `.env`, stay behind.
-- The output, the exit code and the files that the command changed come back. Files that Git ignores stay there.
+- The output, the exit code and the files that the command changed come back. Files that Git ignores stay there, and [files that configure an agent](docs/pc.md#files-and-environment) are kept apart.
 - Only you start an EC2 worker, with `rlock ec2 up`. Sending a command never does. A RunPod pod starts when you send it a batch.
 
 ## 💡 Good to know
