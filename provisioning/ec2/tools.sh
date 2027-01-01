@@ -49,6 +49,7 @@ tar -xzf actionlint.tar.gz actionlint
 install -m 755 terraform/terraform uv uvx shellcheck actionlint buf "$bin"
 npm install --global --ignore-scripts --no-fund --no-audit --loglevel error ./agent-browser.tgz ./pnpm.tgz
 UV_TOOL_DIR=/usr/local/lib/uv-tools UV_TOOL_BIN_DIR=$bin UV_PYTHON_PREFERENCE=only-system uv tool install --quiet --no-build --exclude-newer 2026-12-31 ./$copier
+chmod 644 /usr/local/lib/uv-tools/.lock
 browser=/usr/local/lib/node_modules/agent-browser/bin
 chmod 755 $browser/agent-browser-linux-*
 rm $bin/agent-browser
