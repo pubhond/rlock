@@ -69,7 +69,7 @@ A worker has no login for your private repositories or registries, and it should
 | You are signed out of AWS | Results are still collected and the worker deletes itself. A notification asks you to sign in, so that the security group can go too |
 
 - `rlock ec2 down` refuses while jobs run or wait there. `-force` cancels them. It also deletes a worker that does not answer or whose results cannot be fetched, and lists the jobs that are lost.
-- The snapshot holds downloads only: npm, Playwright browsers, Go modules, Docker images that were pulled, and the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint and agent-browser). A new worker installs those tools only if the snapshot lacks them or the versions in `tools.sh` changed. The disk it is made of never held project files or [private packages](#private-packages) that rlock sent. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
+- The snapshot holds downloads only: npm, Playwright browsers, Go modules, Docker images that were pulled, and the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint, buf, pnpm and agent-browser). A new worker installs those tools only if the snapshot lacks them or the versions in `tools.sh` changed. The disk it is made of never held project files or [private packages](#private-packages) that rlock sent. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
 - The system `python3` of a worker has `openpyxl`, for tests that read or write Excel files.
 - The log of the clean-up is `~/.local/state/rlock/ec2-cleanup.log`.
 
