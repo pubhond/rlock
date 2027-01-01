@@ -29,6 +29,7 @@ const (
 	// because rlock was killed meanwhile.
 	setupLease  = 30 * time.Minute
 	podPatience = 10 * time.Minute
+	otherQueue  = 73
 )
 
 // podSettings is runpod.json, for one pod that rlock starts when there is work.
@@ -393,6 +394,12 @@ if ! command -v rsync >/dev/null || ! command -v flock >/dev/null || ! command -
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsync util-linux python3 >/dev/null
 fi
 home=/workspace/rlock/%s
+for other in /workspace/rlock/*/queue; do
+  if [ -d "$other" ] && [ "$other" != "$home/queue" ]; then
+    echo "[rlock] $other belongs to another machine. A job there could change what this machine gets back, so each machine needs a network volume of its own. If that machine no longer uses this one, remove its folder." >&2
+    exit %d
+  fi
+done
 mkdir -p "$home/queue" /workspace/rlock/cache /usr/local/lib/rlock
 ln -sfn "$home/queue" "$HOME/queue"
 cat >/usr/local/lib/rlock/worker.py.new <<'RLOCK_WORKER_PY'
@@ -416,7 +423,7 @@ for i in $(seq 30); do
 done
 tail -n 20 "$home/serve.log" >&2
 exit 1
-`, name, ec2scripts.Worker, int(size.VCPUs), int(size.Memory*1024), p.Jobs, p.IdleMinutes*60)
+`, name, otherQueue, ec2scripts.Worker, int(size.VCPUs), int(size.Memory*1024), p.Jobs, p.IdleMinutes*60)
 	cmd := exec.CommandContext(ctx, "ssh", slices.Concat(conn.options, []string{conn.host, "bash", "-s"})...)
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -527,6 +534,9 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 			// The server for SSH can take a moment after the container is up.
 			if err == nil {
 				err = p.bootstrap(ctx, conn, *found, podName(publicKey))
+			}
+			if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == otherQueue {
+				return give(fmt.Errorf("the network volume of pod %s serves another machine", found.ID))
 			}
 			if err == nil {
 				// New work and a start move the stop time, and so does a pod that

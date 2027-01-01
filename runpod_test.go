@@ -370,3 +370,23 @@ func TestRunPodTooCostly(t *testing.T) {
 		t.Error("the deleted pod is still recorded")
 	}
 }
+
+func TestRunPodSharedVolume(t *testing.T) {
+	m := newPodMachine(t)
+	other := filepath.Join(m.box, "workspace/rlock/rlock-0a0a0a0a/queue")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(m.bin, "run", "-target", "runpod", "-detach", "--", "true")
+	var errs strings.Builder
+	cmd.Dir, cmd.Env, cmd.Stderr = m.repo, m.env, &errs
+	if err := cmd.Run(); err == nil || !strings.Contains(errs.String(), "another machine") {
+		t.Errorf("a volume with the queue of another machine: %v: %s", err, errs.String())
+	}
+	if queues, _ := filepath.Glob(filepath.Join(m.box, "workspace/rlock/*/queue")); len(queues) != 1 {
+		t.Errorf("queues %v", queues)
+	}
+	if calls := strings.Join(m.api.seen(), ", "); !strings.HasSuffix(calls, "DELETE /pods/pod1") {
+		t.Errorf("calls %q", calls)
+	}
+}
