@@ -25,6 +25,7 @@ While the worker is up, a job of an approved project that waits for the `heavy` 
 - Environment variables do not go along, except those in `forward_env` of the project. List a variable in `local_env` to keep jobs here while it is set.
 - A job that needs a service on this machine, such as a database on `localhost`, fails there. Keep it here with `-target here` or a `local` pattern in `remote.json`.
 - Login files and hidden folders in your home folder never go along. A job that names one stays here.
+- **When the disk fills up**, the worker makes room by itself. Below 20 GB it removes Go build results that no job used in the last 2 hours, oldest first. Below 5 GB no other job starts there until a running one ends, and no job moves there. If no job runs, it also removes the other build results, the containers that jobs left running and what Docker does not use. Results that were not collected stay. A job that failed meanwhile says in its log that the disk was full.
 - The worker runs Linux. A job that fails there says so, with the command that repeats it here.
 
 ## Private packages

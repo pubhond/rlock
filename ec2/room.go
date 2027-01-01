@@ -12,6 +12,7 @@ import (
 const (
 	hostPorts   = "host-ports"
 	answerLimit = 20 * time.Second
+	leastDisk   = 5
 )
 
 type Need struct {
@@ -32,10 +33,11 @@ type Room struct {
 	ReservedMB    int      `json:"reserved_mb"`
 	UsedMB        int      `json:"used_mb"`
 	Resources     []string `json:"resources"`
+	FreeGB        *float64 `json:"free_gb"`
 }
 
 func (r Room) Fits(ahead []Need, me Need) bool {
-	if !r.Carries || r.Draining {
+	if !r.Carries || r.Draining || r.FreeGB != nil && *r.FreeGB < leastDisk {
 		return false
 	}
 	places, cores := r.Slots-r.Running, r.Cores-r.ReservedCores

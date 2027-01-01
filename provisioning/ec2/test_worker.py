@@ -1,7 +1,9 @@
+import errno
 import io
 import json
 import tempfile
 import unittest
+from collections import namedtuple
 from pathlib import Path
 from unittest.mock import patch
 
@@ -301,6 +303,174 @@ case "$*" in
  "$DOCKER_FAILS") exit 1 ;;
 esac
 """
+
+
+Disk = namedtuple("Disk", "total used free")
+
+
+class FullDiskTest(unittest.TestCase):
+    batch = QueueChangesTest.batch
+
+    def setUp(self):
+        QueueChangesTest.setUp(self)
+        self.free = 50 * 1024**3
+        self.builds = self.root / "builds"
+        (self.builds / "ab").mkdir(parents=True)
+        for target, name, value in [
+            (worker, "INCOMING", self.root / "incoming"),
+            (worker, "BUILDS", self.builds),
+            (worker, "full", {"at": 0.0, "cleaned": 0.0, "emptied": 0.0}),
+            (worker.shutil, "disk_usage", lambda _: Disk(86 * 1024**3, 0, self.free)),
+        ]:
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def build(self, name, hours, folder=False):
+        path = self.builds / "ab" / name
+        if folder:
+            path.mkdir()
+            (path / "program").write_bytes(b"x")
+        else:
+            path.write_bytes(b"x")
+        used = worker.time.time() - hours * 3600
+        worker.os.utime(path, (used, used))
+        return path
+
+    def left(self):
+        return sorted(p.name for p in (self.builds / "ab").iterdir())
+
+    def serve(self, turns):
+        def sleep(_):
+            nonlocal turns
+            turns -= 1
+            if turns < 0:
+                raise KeyboardInterrupt
+            real_sleep(0.02)
+
+        real_sleep = worker.time.sleep
+        with (
+            patch.object(worker, "usage", lambda: (1, 1, 64000, 60000)),
+            patch.object(worker.time, "sleep", sleep),
+            patch.object(worker, "idle_stop"),
+            patch.object(worker, "POD", "pod"),
+            patch.object(worker, "adopt_image_environment"),
+            patch.object(
+                worker.Path,
+                "read_text",
+                lambda path, *a, real=Path.read_text, **k: (
+                    "1.0 1.0" if str(path) == "/proc/uptime" else real(path, *a, **k)
+                ),
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            worker.serve(4, 600)
+
+    def failing(self, name, times):
+        real = worker.write
+
+        def write(path, value):
+            nonlocal times
+            if path.name == name and times > 0:
+                times -= 1
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real(path, value)
+
+        return patch.object(worker, "write", write)
+
+    def test_the_scheduler_goes_on_after_a_full_disk(self):
+        for name in ("status.json", "result.json", "done.json"):
+            with self.subTest(name):
+                key = name[0] * 24
+                batch = self.batch(key, queued=worker.time.time())
+                with self.failing(name, 3):
+                    self.serve(60)
+                self.assertEqual(
+                    json.loads((batch / "results/done.json").read_text()), {"code": 0}
+                )
+                self.assertTrue((worker.ROOT / "status.json").exists())
+
+    def test_another_error_still_ends_the_scheduler(self):
+        with (
+            patch.object(worker, "write", side_effect=OSError(errno.EIO, "broken")),
+            self.assertRaises(OSError),
+        ):
+            self.serve(5)
+
+    def test_a_command_runs_once_when_its_result_cannot_be_saved(self):
+        command = ("sh", "-c", f"echo x >>{self.root}/runs")
+        batch = self.batch("a" * 24, args=command, queued=worker.time.time())
+        with self.failing("result.json", 3):
+            self.serve(60)
+        self.assertEqual((self.root / "runs").read_text(), "x\n")
+        self.assertTrue((batch / "results/done.json").exists())
+
+    def test_old_build_results_go_first(self):
+        self.build("old-d", 9)
+        self.build("folder-d", 8, folder=True)
+        self.build("used-a", 1)
+        self.build("README", 9)
+        for free, want in [
+            (50, ["README", "folder-d", "old-d", "used-a"]),
+            (15, ["README", "used-a"]),
+        ]:
+            with self.subTest(free=free):
+                self.free = free * 1024**3
+                worker.make_room({"running": 1})
+                self.assertEqual(self.left(), want)
+
+    def test_cleaning_stops_when_there_is_enough_room(self):
+        self.build("older-d", 9)
+        self.build("old-d", 8)
+        self.free = 15 * 1024**3
+        with patch.object(worker, "held_bytes", return_value=30 * 1024**3):
+            worker.make_room({})
+        self.assertEqual(self.left(), ["old-d"])
+
+    def test_an_idle_worker_without_room_drops_every_build_result(self):
+        self.build("used-a", 0)
+        self.free = 1024**3
+        answers = {"ps": ["one", "two"]}
+        with patch.object(
+            worker, "docker", side_effect=lambda *args: answers.get(args[0], [])
+        ) as docker:
+            with patch.object(worker.shutil, "which", return_value="docker"):
+                worker.make_room({"running": 1})
+                self.assertEqual(self.left(), ["used-a"])
+                docker.assert_not_called()
+                worker.make_room({})
+        self.assertEqual(self.left(), [])
+        self.assertEqual(
+            [call.args for call in docker.call_args_list],
+            [
+                ("ps", "-aq"),
+                ("rm", "-f", "-v", "one", "two"),
+                ("system", "prune", "-f", "--volumes"),
+            ],
+        )
+
+    def test_jobs_wait_for_room_only_while_others_run(self):
+        self.free = 1024**3
+        for active, want in [({"running": 1}, True), ({}, False)]:
+            with self.subTest(active=active):
+                self.assertEqual(worker.must_wait(active), want)
+        self.free = 30 * 1024**3
+        self.assertFalse(worker.must_wait({"running": 1}))
+
+    def test_a_failed_job_says_that_the_disk_was_full(self):
+        for key, code, at, told in [
+            ("a", 1, 0, True),
+            ("b", 0, 0, False),
+            ("c", 1, -3600, False),
+        ]:
+            with self.subTest(key):
+                command = ("sh", "-c", f"sleep 0.1; exit {code}")
+                batch = self.batch(key * 24, args=command, carried=True)
+                worker.full["at"] = worker.time.time() + at + 0.05
+                job = json.loads((batch / "job.json").read_text())
+                worker.run(batch, job, "main", 0, 1)
+                log = (batch / "results/main/run.log").read_text()
+                self.assertEqual("disk of this worker was full" in log, told)
 
 
 class CarriedTest(unittest.TestCase):
