@@ -57,7 +57,7 @@ rlock runpod delete -force                              # deletes the pod and it
 - A network volume serves one machine. rlock does not set up a pod whose volume holds the queue of another machine, because pods run as root and a job there could change what this one gets back. If that machine no longer uses the volume, remove its `/workspace/rlock/rlock-…` folder, from a terminal on any pod with the volume.
 - Files are copied over SSH to the pod's public address. A pod gets a new host key at each start. rlock asks RunPod for it, by running a command on the pod through the API, and connects only to a pod that has that key. It does not connect when RunPod cannot run the command, or when the image keeps its host keys outside `/etc/ssh`.
 - The pod has no database or Docker services, unlike an EC2 worker.
-- Jobs get the image's environment, without the pod's API key.
+- Your own API key is not sent to the pod. RunPod puts a key of its own into each pod, which it describes as limited to that pod. rlock leaves it out of a job's environment, but a job runs as the same user as the worker and can still read it. Expect that a job can stop or delete its pod, or move its stop time, so run only code that you trust there.
 - In a RunPod team account, add `~/.config/rlock/runpod/key.pub` to the account's SSH keys, as team pods ignore `PUBLIC_KEY`.
 
 ---
