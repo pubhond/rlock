@@ -41,6 +41,7 @@ func newCrossing(t *testing.T, changes map[string]any) *crossing {
 		"bin/rsync": `#!/bin/sh
 for arg; do from=$to; to=$arg; done
 case "$to" in
+ --version) ;;
  rlock@*) test -z "$(cat "$FAKE_AWS/no-upload" 2>/dev/null)";;
  *) cp -R "$FAKE_AWS/results/." "$to";;
 esac
@@ -128,6 +129,18 @@ func TestRunning(t *testing.T) {
 				t.Errorf("Running = %v, want %v", ok, tc.want)
 			}
 		})
+	}
+}
+
+func TestNothingMovesWithAnOldRsync(t *testing.T) {
+	x := newCrossing(t, nil)
+	writeFiles(t, x.dir, map[string]string{"bin/rsync": "#!/bin/sh\necho 'rsync  version 3.2.7  protocol version 31'\n"})
+	_, err := x.send(t.Context())
+	if !errors.Is(err, ec2.ErrStays) || !strings.Contains(err.Error(), "rsync") {
+		t.Errorf("err = %v", err)
+	}
+	if n := x.called("ssh begin"); n != 0 {
+		t.Errorf("%d jobs were announced to the worker", n)
 	}
 }
 

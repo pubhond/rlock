@@ -14,3 +14,4 @@ Take out private data, such as keys, names of projects and folder paths, as you 
 - The dashboard has no login. It listens on `127.0.0.1` and answers only to local names, unless you change that. Never open it to a network that you do not trust.
 - The history, the logs and the page of `rlock draw` contain your commands. They are in files that only your user can read.
 - rlock leaves out known secret files when it sends a project to another machine. It cannot find a secret inside another file, so add such files to `exclude` in [`remote.json`](docs/configuration.md#remotejson).
+- A job can change what your rsync talks to on the other machine, so rlock refuses an rsync on your machine that has known flaws against that. It needs rsync 3.4.0 or later, macOS's openrsync, or a Debian or Ubuntu package with the fixes.

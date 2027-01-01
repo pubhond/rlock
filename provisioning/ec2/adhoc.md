@@ -43,7 +43,7 @@ A worker has no login for your private repositories or registries, and it should
 }
 ```
 
-- **Go:** `send_go_modules` takes patterns as in `GOPRIVATE`. rlock copies the versions that `go.mod` and `go.sum` name from the module cache of this machine, and Go on the worker reads them from there through `GOPROXY`. Your `go.mod` stays as it is, and Go still checks `go.sum`. If a version is not in the cache, run `go mod download` first.
+- **Go:** `send_go_modules` takes patterns as in `GOPRIVATE`. rlock copies the versions that `go.mod` and `go.sum` name from the module cache of this machine, and Go on the worker reads them from there through `GOPROXY`. Your `go.mod` stays as it is, and Go still checks `go.sum`. A line with `.`, `..`, `!`, a backslash or an empty part in a module path or version is left out. If a version is not in the cache, run `go mod download` first.
 - **Everything else:** `send_folders` sends a folder with every job and sets a variable to the place of the copy. Use the variable that your package manager reads, and keep the folder small:
 
 | Tool | Variable | Folder with |

@@ -96,6 +96,9 @@ func stays(err error) error { return fmt.Errorf("%w: %w", ErrStays, err) }
 
 func (s *Sent) send(ctx context.Context, id string, m Move) error {
 	w := s.worker
+	if err := remote.CheckRsync(); err != nil {
+		return err
+	}
 	load, err := m.Carry.Load(ctx, s.stage, s.home)
 	if err != nil {
 		return err

@@ -82,6 +82,9 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 	if err := c.closing(time.Now()); err != nil {
 		return 2, err
 	}
+	if err := remote.CheckRsync(); err != nil {
+		return 2, err
+	}
 	rel, err := filepath.Rel(root, cwd)
 	if err != nil {
 		return 2, err

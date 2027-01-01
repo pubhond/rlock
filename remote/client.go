@@ -328,6 +328,9 @@ func (p Plan) Run(ctx context.Context, job Job) (history.Run, error) {
 	rand.Read(nonce[:])
 	id := hex.EncodeToString(nonce[:])
 	var rec history.Run
+	if err := CheckRsync(); err != nil {
+		return rec, fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
 	prepare := p.command(ctx, "prepare", id)
 	out, err := prepare.Output()
 	if err != nil {
