@@ -453,6 +453,37 @@ func TestPrograms(t *testing.T) {
 	}
 }
 
+func TestProgramsInQuotes(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		text string
+		want []string
+	}{
+		"text with a variable":        {"go vet ./... > $D/log 2>&1; echo \"lint exit=$?\"", []string{"go"}},
+		"text with braces":            {"echo \"lint ${PIPESTATUS[0]} done\" | tee out", []string{"tee"}},
+		"command in text":             {"echo \"lint [$(gofmt -l .)] of $x\"", []string{"gofmt"}},
+		"words after such text":       {"echo \"$(jq . a.json)\" lint", []string{"jq"}},
+		"quotes inside a command":     {"echo \"lint $(jq \"$q (x)\" a.json) $y\"; tee out", []string{"tee", "jq"}},
+		"command in backticks":        {"echo \"lint `jq . a.json` $x\"", []string{"jq"}},
+		"escaped quote":               {"echo \"a \\\" lint $x\"; tee out", []string{"tee"}},
+		"command between two texts":   {"echo \"lint $a\"; tee out; echo \"lint $b\"", []string{"tee"}},
+		"apostrophe in a comment":     {"# don't stop\ntee out # isn't last", []string{"tee"}},
+		"text for another shell":      {`env sh -c "psql \"\$URL\" -c \"select lint\"; tee $x"`, []string{"sh", "psql", "tee"}},
+		"text in single quotes":       {"bash -euo pipefail -c 'go vet ./... && tee out'", []string{"bash", "go", "tee"}},
+		"text for another program":    {"docker exec db psql -c \"lint $x\"", []string{"docker"}},
+		"many quotes that never end":  {"tee out\n" + strings.Repeat("\"$(", 200), []string{"tee"}},
+		"quote that ends a line down": {"bash -c \"\ntee $x\n\"", []string{"bash", "tee"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := programs(tc.text); !slices.Equal(got, tc.want) {
+				t.Errorf("programs(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUpCountsWaitingJobs(t *testing.T) {
 	t.Parallel()
 	run := func(pid int, stays string) lock.Info { return lock.Info{PID: pid, Stays: stays} }
