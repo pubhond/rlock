@@ -371,6 +371,35 @@ func TestRunPodTooCostly(t *testing.T) {
 	}
 }
 
+func TestRunPodVolumeSharedBefore(t *testing.T) {
+	m := newPodMachine(t)
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(m.bin, args...)
+		var errs strings.Builder
+		cmd.Dir, cmd.Env, cmd.Stderr = m.repo, m.env, &errs
+		out, err := cmd.Output()
+		if err != nil {
+			err = fmt.Errorf("rlock %v: %w: %s", args, err, errs.String())
+		}
+		return strings.TrimSpace(string(out)), err
+	}
+	id, err := run("run", "-target", "runpod", "-detach", "--", "sleep", "600")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(m.box, "workspace/rlock/rlock-0a0a0a0a/queue"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("run", "-target", "runpod", "-detach", "--", "true"); err == nil || !strings.Contains(err.Error(), "another machine") {
+		t.Errorf("new work = %v", err)
+	}
+	for _, args := range [][]string{{"job", "cancel", id}, {"runpod", "collect", id}} {
+		if _, err := run(args...); err != nil && (strings.Contains(err.Error(), "another machine") || args[1] == "cancel") {
+			t.Error(err)
+		}
+	}
+}
+
 func TestRunPodSharedVolume(t *testing.T) {
 	m := newPodMachine(t)
 	other := filepath.Join(m.box, "workspace/rlock/rlock-0a0a0a0a/queue")

@@ -4,7 +4,11 @@ $other = 'S-1-5-21-1-2-3-1002'
 $image = 'ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz'
 function whoami.exe { "`"pc\someone`",`"$me`"" }
 function icacls.exe { $state.log += "icacls $args"; $global:LASTEXITCODE = 0 }
-function wsl.exe { $state.log += "wsl $args"; $global:LASTEXITCODE = 0 }
+function wsl.exe {
+  if ($args -contains 'true') { $global:LASTEXITCODE = [int]!$state.there; return }
+  $state.log += "wsl $args"
+  $global:LASTEXITCODE = if ($args -contains '--import') { $state.code } else { 0 }
+}
 function curl.exe {
   $global:LASTEXITCODE = 0
   if ($args -contains '-o') { $state.log += 'download'; [IO.File]::WriteAllText($args[-1], 'image'); return }
@@ -19,7 +23,7 @@ function Get-Acl {
 }
 function Reset([hashtable]$owners = @{}) {
   $global:root = Join-Path ([IO.Path]::GetTempPath()) "rlock-$([guid]::NewGuid())"
-  $global:state = @{ owners = $owners; log = @() }
+  $global:state = @{ owners = $owners; log = @(); there = $false; code = 0 }
 }
 function Import([string]$Folder = $root) { & "$PSScriptRoot/import.ps1" -Root $Folder }
 function Fails([scriptblock]$run, [string]$with) { try { & $run } catch { if ("$_" -like "*$with*") { return }; throw "failed with '$_', expected '$with'" }; throw "did not fail with '$with'" }
@@ -50,6 +54,30 @@ foreach ($planted in $image, 'ubuntu') {
   Same ($state.log -like 'download') @() "downloads next to $planted of another account"
   Same (Imported) 0 "imports next to $planted of another account"
 }
+
+foreach ($place in 'ubuntu', '.') {
+  Reset
+  $state.there = $true
+  $null = New-Item -Type Directory -Force "$root/$place"
+  'disk' | Set-Content "$root/$place/ext4.vhdx"
+  Import
+  Same $state.log (@(Access) + 'wsl -d rlock -u root uname -a') "work on a PC that was set up before, with its disk in $place"
+}
+
+Reset
+$state.there = $true
+Fails { Import } 'another folder'
+if (Test-Path $root) { throw 'made a second folder' }
+
+Reset
+$state.code = 1
+Fails { Import } 'could not import'
+
+Reset
+$null = New-Item -Type Directory "$root-real"
+$null = New-Item -Type SymbolicLink -Path $root -Target "$root-real"
+Fails { Import } 'is a link'
+Same $state.log @() 'changes behind a link'
 
 Reset
 Fails { Import 'D:/' } 'not a drive'

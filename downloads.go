@@ -160,7 +160,7 @@ func downloadCmd(args []string) int {
 		if order.To, err = filepath.Abs(*to); err != nil {
 			return fail(err)
 		}
-		if order.within, err = remote.CacheOf(home, id.Project, order.To); err != nil {
+		if order.within, err = remote.CacheOf(home, order.To); err != nil {
 			return fail(err)
 		}
 		place = order.To

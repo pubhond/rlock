@@ -8,7 +8,7 @@ $onPc = "$temp/w"
 chmod +x "$temp/bin/ssh"
 $env:PATH = "$temp/bin$([IO.Path]::PathSeparator)$env:PATH"
 
-function wsl { [Convert]::ToBase64String([IO.File]::ReadAllBytes($onPc)) }
+function wsl { if ($args -contains '--cd' -and $args[$args.IndexOf('--cd') + 1] -ne '/home/rlock') { return }; [Convert]::ToBase64String([IO.File]::ReadAllBytes($onPc)) }
 function wsl.exe {
   $global:LASTEXITCODE = 0
   if ($args -contains 'pkill') { $global:log += 'pkill'; return }
@@ -40,7 +40,7 @@ $global:log = @()
 $typed = Send
 Add-Content $onPc "Set-Content '$temp/ran' yes"
 $answer = Invoke-Expression $typed
-Same $answer 'w was changed' 'the answer for a changed file'
+Same $answer 'w changed or is missing' 'the answer for a changed file'
 Same $global:log @() 'what ran from a changed file'
 foreach ($file in "$temp/ran", "$env:ProgramFiles/rlock/start.ps1", "$linux/start-rlock") { if (Test-Path $file) { throw "$file is there" } }
 Remove-Item -Recurse -Force $temp

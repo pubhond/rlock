@@ -32,15 +32,26 @@ func CacheFolder(home, project, to string) (cache, folder string, err error) {
 	return from, filepath.Join(from, filepath.FromSlash(rest)), nil
 }
 
-func CacheOf(home, project, dir string) (string, error) {
-	settings, err := workerSettings(home, project)
+func CacheOf(home, dir string) (string, error) {
+	all, err := readSettings(home)
 	if err != nil {
 		return "", err
 	}
-	for _, name := range named(settings, cacheSetting) {
-		from := cacheDir(home, settings[cacheSetting+name])
-		if rel, err := filepath.Rel(from, dir); err == nil && filepath.IsLocal(rel) {
-			return from, nil
+	for _, settings := range all {
+		for _, name := range named(settings, cacheSetting) {
+			from := cacheDir(home, settings[cacheSetting+name])
+			if rel, err := filepath.Rel(from, dir); err == nil && filepath.IsLocal(rel) {
+				return from, nil
+			}
+			cache, err := os.Stat(from)
+			if err != nil {
+				continue
+			}
+			for at := dir; at != filepath.Dir(at); at = filepath.Dir(at) {
+				if info, err := os.Stat(at); err == nil && os.SameFile(info, cache) {
+					return at, nil
+				}
+			}
 		}
 	}
 	return "", nil

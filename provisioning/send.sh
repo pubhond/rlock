@@ -23,5 +23,5 @@ if command -v shasum >/dev/null; then sum=$(shasum -a 256 "$file"); else sum=$(s
 cat <<END
 Type this in an administrator PowerShell on the PC:
 
-\$b=[Convert]::FromBase64String((wsl -d rlock -u rlock --cd ~ base64 -w0 w)); if((Get-FileHash -InputStream ([IO.MemoryStream]\$b)).Hash -like '${sum:0:16}*'){iex([Text.Encoding]::UTF8.GetString(\$b))}else{'w was changed'}
+\$b=[Convert]::FromBase64String((wsl -d rlock -u rlock --cd /home/rlock base64 -w0 w)); if((Get-FileHash -InputStream ([IO.MemoryStream]\$b)).Hash -like '${sum:0:16}*'){iex([Text.Encoding]::UTF8.GetString(\$b))}else{'w changed or is missing'}
 END

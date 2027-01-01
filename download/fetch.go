@@ -103,6 +103,9 @@ func (f *Fetcher) Run(ctx context.Context, items []Item, report func(Result)) er
 						continue
 					}
 					r = Result{Name: it.Name, Error: err.Error()}
+					if strings.Contains(r.Error, "path escapes from parent") {
+						r.Error = "a link on the way to this file leads out of the folder, and rlock does not follow it"
+					}
 				}
 				one.Lock()
 				report(r)
@@ -144,7 +147,7 @@ func (f *Fetcher) open() (*os.Root, error) {
 }
 
 func (f *Fetcher) unlink(name string) {
-	if info, err := f.root.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	if info, err := f.root.Lstat(name); err == nil && !info.Mode().IsRegular() {
 		f.root.Remove(name)
 	}
 }
@@ -153,6 +156,9 @@ func (f *Fetcher) unlink(name string) {
 func (f *Fetcher) lock(ctx context.Context) (func(), error) {
 	f.unlink(folderLock)
 	file, err := f.root.OpenFile(folderLock, os.O_CREATE|os.O_RDWR, 0o600)
+	for tries := 0; errors.Is(err, os.ErrNotExist) && tries < 20; tries++ {
+		file, err = f.root.OpenFile(folderLock, os.O_CREATE|os.O_RDWR, 0o600)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +206,7 @@ func (f *Fetcher) fetch(ctx context.Context, it Item) (Result, error) {
 
 func (f *Fetcher) existing(info os.FileInfo, it Item) (Result, error) {
 	if !info.Mode().IsRegular() {
-		return Result{}, errors.New("something else with this name is in the way")
+		return Result{}, errors.New("a link, a folder or something else with this name is in the way. rlock does not follow links here")
 	}
 	if it.Size > 0 && it.Size != info.Size() {
 		return Result{}, fmt.Errorf("a file with this name exists with %d bytes instead of %d. It was left alone: move it away first", info.Size(), it.Size)

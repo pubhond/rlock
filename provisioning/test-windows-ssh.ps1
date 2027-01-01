@@ -95,6 +95,11 @@ Fails { Setup } 'belongs to another account or others can change it'
 Same $state.log @() 'work with a folder that was there first'
 Same (Test-Path "$env:ProgramData/ssh/sshd_config") $false 'a server started in that folder'
 Reset
+$null = New-Item -Type Directory -Force "$env:ProgramData/elsewhere"
+$null = New-Item -Type SymbolicLink -Path "$env:ProgramData/ssh" -Target "$env:ProgramData/elsewhere"
+Fails { Setup } 'is a link'
+Same $state.log @() 'work with a folder that is a link'
+Reset
 $state.acls = @{ sshd_config = @{ owner = $other } }
 Fails { Setup } 'belongs to another account or others can change it'
 Same (Read-Settings) $defaults 'settings that appeared with another owner'

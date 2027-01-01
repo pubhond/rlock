@@ -395,7 +395,7 @@ if ! command -v rsync >/dev/null || ! command -v flock >/dev/null || ! command -
 fi
 home=/workspace/rlock/%s
 for other in /workspace/rlock/*/queue; do
-  if [ -d "$other" ] && [ "$other" != "$home/queue" ]; then
+  if %t && [ -d "$other" ] && [ "$other" != "$home/queue" ]; then
     echo "[rlock] $other belongs to another machine. A job there could change what this machine gets back, so each machine needs a network volume of its own. If that machine no longer uses this one, remove its folder." >&2
     exit %d
   fi
@@ -423,7 +423,7 @@ for i in $(seq 30); do
 done
 tail -n 20 "$home/serve.log" >&2
 exit 1
-`, name, otherQueue, ec2scripts.Worker, int(size.VCPUs), int(size.Memory*1024), p.Jobs, p.IdleMinutes*60)
+`, name, p.mayCreate, otherQueue, ec2scripts.Worker, int(size.VCPUs), int(size.Memory*1024), p.Jobs, p.IdleMinutes*60)
 	cmd := exec.CommandContext(ctx, "ssh", slices.Concat(conn.options, []string{conn.host, "bash", "-s"})...)
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -505,7 +505,7 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 			fmt.Fprintf(os.Stderr, "[rlock] pod %s was made with image %s, not the one in runpod.json. A new pod takes the new settings: collect its results, then rlock runpod delete -force.\n", found.ID, found.Image)
 		}
 	}
-	deadline := time.Now().Add(podPatience)
+	deadline, told := time.Now().Add(podPatience), false
 	for {
 		switch found.Status {
 		case "EXITED", "ERROR":
@@ -547,6 +547,10 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 					}
 				}
 				return conn, "running", p.save(found.ID, true)
+			}
+			if !told && time.Until(deadline) < podPatience-time.Minute {
+				told = true
+				fmt.Fprintf(os.Stderr, "[rlock] still waiting for pod %s: %v\n", found.ID, err)
 			}
 			if time.Now().After(deadline) {
 				return give(fmt.Errorf("could not set up the worker on pod %s: %w", found.ID, err))

@@ -15,6 +15,7 @@ $trusted = (whoami.exe /user /fo csv /nh | ConvertFrom-Csv -Header Name, Sid).Si
 function Assert-Protected {
   if (!(Test-Path $dir)) { return }
   foreach ($item in @(Get-Item -LiteralPath $dir -Force) + @(Get-ChildItem -LiteralPath $dir -Recurse -Force)) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a link, and its target could change. Move it away and run this again." }
     $acl = Get-Acl -LiteralPath $item.FullName
     $writers = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object {
       "$($_.AccessControlType)" -eq 'Allow' -and ([int]$_.FileSystemRights -band 0x500D0156) -and $trusted + 'S-1-3-0', 'S-1-3-4' -notcontains $_.IdentityReference.Value

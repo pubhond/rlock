@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -316,6 +318,48 @@ func TestPlantedLinks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPipesDoNotHoldUpADownload(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(serve(`"a"`, body))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	for _, name := range []string{".rlock-downloads.txt", ".rlock-downloads.lock", "x.bin.part", "x.bin.part.json"} {
+		if err := syscall.Mkfifo(filepath.Join(dir, name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- fetcher(dir).Run(context.Background(), []download.Item{{URL: srv.URL + "/x.bin", Name: "x.bin"}}, func(download.Result) {})
+	}()
+	select {
+	case err := <-done:
+		if data, _ := os.ReadFile(filepath.Join(dir, "x.bin")); err != nil || !bytes.Equal(data, body) {
+			t.Errorf("Run = %v, with %d bytes", err, len(data))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the download hangs")
+	}
+}
+
+func TestDownloadsThatStartTogether(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(serve(`"a"`, body))
+	t.Cleanup(srv.Close)
+	for range 30 {
+		dir := filepath.Join(t.TempDir(), "new")
+		var wg sync.WaitGroup
+		for _, name := range []string{"x.bin", "y.bin"} {
+			wg.Go(func() {
+				if err := fetcher(dir).Run(t.Context(), []download.Item{{URL: srv.URL + "/x.bin", Name: name}}, func(download.Result) {}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
 	}
 }
 

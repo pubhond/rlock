@@ -12,11 +12,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 const (
-	gitStores = ".cache/rlock/repos"
+	gitStores = ".cache/rlock/git/objects/repos"
 	gitConfig = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\ttrustctime = false\n\tcheckStat = minimal\n"
 )
 
@@ -29,17 +30,22 @@ func (b *bundle) shipGit(ctx context.Context, host, dst, job string) error {
 	if !b.git || len(b.trees) == 0 {
 		return nil
 	}
-	repo, err := b.trees[0].run(ctx, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return fmt.Errorf("git history of %s: %w", b.trees[0].root, err)
+	var repos []string
+	for _, t := range b.trees {
+		repo, err := t.run(ctx, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return fmt.Errorf("git history of %s: %w", t.root, err)
+		}
+		repos = append(repos, repo)
 	}
-	sum := sha256.Sum256([]byte(repo))
+	slices.Sort(repos)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(repos), "\n")))
 	store := fmt.Sprintf("%s/%x", gitStores, sum[:8])
 	args := append(strings.Fields(sshOptions), host, "git", "init", "--quiet", "--bare", store)
 	if out, err := exec.CommandContext(ctx, "ssh", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("git cache on %s: %w: %s", host, err, bytes.TrimSpace(out))
 	}
-	objects := path.Join(job, "..", "..", path.Base(gitStores), path.Base(store), "objects")
+	objects := path.Join(job, "..", "..", strings.TrimPrefix(store, ".cache/rlock/"), "objects")
 	for _, t := range b.trees {
 		if err := t.shipGit(ctx, host, filepath.Join(dst, t.at), objects, b.text.String()); err != nil {
 			return fmt.Errorf("git history of %s: %w", t.root, err)
