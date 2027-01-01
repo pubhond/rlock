@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/lock"
 )
 
 const (
@@ -203,12 +204,14 @@ func (c *jobCommand) status(args []string) error {
 // Describe writes the status for a person.
 func (s JobStatus) Describe(w io.Writer) { s.describe(w) }
 
+const describedLimit = 4096
+
 func (s JobStatus) describe(w io.Writer) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	defer tw.Flush()
 	line := func(name, value string) {
 		if value != "" {
-			fmt.Fprintf(tw, "%s:\t%s\n", name, value)
+			fmt.Fprintf(tw, "%s:\t%s\n", name, lock.Printable(value, describedLimit))
 		}
 	}
 	when := func(t time.Time) string {
@@ -435,14 +438,11 @@ func (c *jobCommand) list(args []string) error {
 		defer tw.Flush()
 		fmt.Fprintln(tw, "JOB\tSTATUS\tQUEUED\tRAN\tPROJECT\tCOMMAND")
 		for _, s := range jobs {
-			command := []rune(strings.Join(strings.Fields(s.Command), " "))
+			command := strings.Join(strings.Fields(s.Command), " ")
 			if s.Name != "" {
-				command = append([]rune(s.Name+": "), command...)
+				command = s.Name + ": " + command
 			}
-			if len(command) > 60 {
-				command = append(command[:60], '…')
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.JobID, s.Status, s.QueuedAt.Local().Format("Jan 02 15:04"), seconds(s.DurationSec), s.Project, string(command))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.JobID, s.Status, s.QueuedAt.Local().Format("Jan 02 15:04"), seconds(s.DurationSec), lock.Printable(s.Project, 80), lock.Printable(command, 60))
 		}
 	})
 }

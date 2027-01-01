@@ -47,9 +47,10 @@ rlock runpod delete -force                              # deletes the pod and it
 - **Running time.** The pod stops itself when idle. As a backstop it is created with a stop time, which every submission and `rlock runpod start` moves to `max_hours` from then. A part that is still running when the pod stops ends with exit 125: its log and files are kept, and it is not run again. Parts that had not started run when the pod is next started.
 - **Disk.** A stopped pod is still billed for its volume disk. `rlock runpod delete -force` ends that too. A network volume is billed until you delete it in RunPod.
 - **A new pod that never becomes usable**, say because its image has no sshd, is deleted again.
-- **Turned off** with `"allow": false` for `runpod` in the global config, nothing new is sent and `rlock runpod start` is refused. What was already sent can still be collected or cancelled, which starts the pod.
+- **Turned off** with `"allow": false` for `runpod` in the global config, nothing new is sent and `rlock runpod start` is refused. What was already sent can still be collected or cancelled while the pod runs. To wake a stopped pod for that, turn RunPod on again first.
 - **A stopped pod can lose its GPU** to someone else, so that starting it fails. Your results are on its disk. Start it later, or delete it and submit again. With a network volume, the results outlast the pod: `rlock runpod start` rents a new one that sees them.
-- `status`, `list` and `logs` never rent or start a pod. `collect`, `cancel` and `edit` start a stopped one, and never rent a new one. Starting it also lets other batches that wait there run.
+- Only `rlock run -target runpod` and `rlock runpod start` rent or start a pod. `status`, `list`, `logs`, `collect`, `cancel` and `edit` never do. On a stopped pod, `collect`, `cancel` and `edit` say so: run `rlock runpod start` first. Starting it also lets batches that wait there run, including one that you want to cancel.
+- The [hook](projects.md#claude-code-and-codex) asks you before an agent runs `rlock run -target runpod` or `rlock runpod start`.
 
 ## Good to know
 

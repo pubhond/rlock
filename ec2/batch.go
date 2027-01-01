@@ -205,7 +205,7 @@ func (c connection) ask(ctx context.Context, words ...string) ([]byte, error) {
 }
 
 // holders connects to the workers that hold a batch. With needed a stopped worker
-// is an error, and a stopped pod is woken; without, they are named instead.
+// or pod is an error; without, they are named instead.
 func (c Config) holders(ctx context.Context, id string, needed bool) (names []string, connections map[string]connection, stopped []string, err error) {
 	if !IsBatch(id) {
 		return nil, nil, nil, errors.New("invalid batch ID")
@@ -318,7 +318,7 @@ func (c Config) Logs(ctx context.Context, id string, lines int, out io.Writer) e
 
 func WakeHint(target string) string {
 	if target == "runpod" {
-		return "rlock job collect starts it and copies the results here"
+		return "Only the user starts it, with rlock runpod start"
 	}
 	return "Only the user starts it, with rlock ec2 start"
 }

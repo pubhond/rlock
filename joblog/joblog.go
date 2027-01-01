@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/pubhond/rlock/lock"
 )
 
 const (
@@ -54,10 +56,11 @@ type Entry struct {
 }
 
 func Who(project, worktree string) string {
-	if worktree == "" {
-		return project
+	who := lock.Printable(project, 80)
+	if worktree != "" {
+		who += "/" + lock.Printable(worktree, 80)
 	}
-	return project + "/" + worktree
+	return who
 }
 
 func Here() string {

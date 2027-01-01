@@ -50,8 +50,8 @@ type podSettings struct {
 	MaxHourlyUSD  float64  `json:"max_hourly_usd"`
 
 	dir string
-	// mayCreate is set where a new pod is wanted. Looking at or cancelling a
-	// batch must never rent a machine that cannot hold it.
+	// mayCreate is set where the user starts the pod or sends it work. Looking at,
+	// collecting or cancelling a batch must never rent or wake one.
 	mayCreate bool
 }
 
@@ -96,7 +96,6 @@ type pod struct {
 	Status    string     `json:"status"`
 	Cost      float64    `json:"cost"` // per hour of running, shown when stopped too
 	StartedAt *time.Time `json:"startedAt"`
-	StopAt    *time.Time `json:"stopAt"`
 	SSH       struct {
 		Direct *struct {
 			Host     string `json:"host"`
@@ -476,6 +475,9 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 			if !start {
 				return none, "stopped", nil
 			}
+			if !p.mayCreate {
+				return none, "stopped", errors.New("the pod is stopped, and only rlock runpod start wakes it")
+			}
 			if !woken {
 				fmt.Fprintln(os.Stderr, "[rlock] starting RunPod pod", found.ID)
 				if err := p.action(ctx, found.ID, "start", time.Now().Add(setupLease)); err != nil {
@@ -494,9 +496,8 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 			// The server for SSH can take a moment after the container is up.
 			err := p.bootstrap(ctx, conn, *found, podName(publicKey))
 			if err == nil {
-				// New work and a start move the stop time, and so does a pod that
-				// still has the short one of a start that was cut off.
-				if woken || p.mayCreate || found.StopAt != nil && time.Until(*found.StopAt) <= setupLease {
+				// Only new work and a start move the stop time.
+				if p.mayCreate {
 					if err = p.lease(ctx, found.ID, time.Now().Add(time.Duration(p.MaxHours*float64(time.Hour)))); err != nil {
 						return give(fmt.Errorf("could not set when the pod stops: %w", err))
 					}

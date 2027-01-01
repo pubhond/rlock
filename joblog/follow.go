@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pubhond/rlock/lock"
 )
 
 const (
@@ -225,19 +227,16 @@ func (f *Follower) name(v *view) {
 
 func (f *Follower) announce(v *view, attach bool) {
 	v.shown = true
-	command := []rune(strings.Join(strings.Fields(v.job.Command), " "))
-	if len(command) > commandCut {
-		command = append(command[:commandCut], '…')
-	}
+	command := lock.Printable(strings.Join(strings.Fields(v.job.Command), " "), commandCut)
 	switch v.job.Blind {
 	case terminal:
-		f.print(v.label, "cannot be followed: its output goes to a terminal  "+string(command))
+		f.print(v.label, "cannot be followed: its output goes to a terminal  "+command)
 	case nowhere:
-		f.print(v.label, "cannot be followed: its output is discarded  "+string(command))
+		f.print(v.label, "cannot be followed: its output is discarded  "+command)
 	case unrecorded:
-		f.print(v.label, "cannot be followed: not recorded, it probably started before rlock was updated  "+string(command))
+		f.print(v.label, "cannot be followed: not recorded, it probably started before rlock was updated  "+command)
 	default:
-		start := "started  " + string(command)
+		start := "started  " + command
 		if f.Color {
 			start = "\x1b[1;36m" + start
 		}

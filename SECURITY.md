@@ -9,6 +9,7 @@ Take out private data, such as keys, names of projects and folder paths, as you 
 ## What rlock does not protect against
 
 - rlock runs commands as the user who started them. It does not separate them from each other.
+- The hook's question before a paid start reads the command that an agent types. A script, an alias or another program can start a machine without it.
 - Jobs on a second computer share one account and its caches. Only send code that you trust. An account that may use Docker has the rights of root.
 - Source and build files that a job changed come back into your checkout. rlock prints their names. Look at them before you run them if you do not trust the job or the machine that ran it.
 - The dashboard has no login. It listens on `127.0.0.1` and answers only to local names, unless you change that. Never open it to a network that you do not trust.

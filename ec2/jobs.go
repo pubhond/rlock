@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/remote"
 )
 
@@ -93,7 +94,7 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 		parts = "main"
 	}
 	snapshot := fmt.Sprintf("%x", sha256.Sum256([]byte(root)))[:24]
-	job := Request{Snapshot: snapshot, Options: opt, Args: args, Parts: strings.Split(parts, ","), Wait: opt.Wait.Seconds(), Cwd: rel, Project: cmp.Or(opt.Project, filepath.Base(root)), Worktree: opt.Worktree, Name: nameOf(inputs)}
+	job := Request{Snapshot: snapshot, Options: opt, Args: args, Parts: strings.Split(parts, ","), Wait: opt.Wait.Seconds(), Cwd: rel, Project: lock.Printable(cmp.Or(opt.Project, filepath.Base(root)), 80), Worktree: lock.Printable(opt.Worktree, 80), Name: nameOf(inputs)}
 	valid := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 	for i, part := range job.Parts {
 		if !valid.MatchString(part) || slices.Contains(job.Parts[:i], part) {

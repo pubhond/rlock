@@ -635,7 +635,7 @@ func datasetsCmd(args []string) int {
 	}
 	if name != "" {
 		d := answer.Datasets[0]
-		fmt.Printf("%s (%s)\n%s\nlicence:  %s\nsize:     %s in %d files\nadded:    %s by %s\n", d.Name, d.State, d.About, d.Licence, download.Bytes(d.Bytes), d.Files, d.Added.Format("2006-01-02"), d.AddedBy)
+		fmt.Printf("%s (%s)\n%s\nlicence:  %s\nsize:     %s in %d files\nadded:    %s by %s\n", d.Name, d.State, lock.Printable(d.About, 1000), lock.Printable(d.Licence, 200), download.Bytes(d.Bytes), d.Files, d.Added.Format("2006-01-02"), lock.Printable(d.AddedBy, 170))
 		for _, s := range d.Sources {
 			fmt.Println("source:  ", s)
 		}
@@ -662,7 +662,7 @@ func datasetsCmd(args []string) int {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tSTATE\tSIZE\tFILES\tLICENCE\tABOUT")
 	for _, d := range answer.Datasets {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", d.Name, d.State, download.Bytes(d.Bytes), d.Files, d.Licence, d.About)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", d.Name, d.State, download.Bytes(d.Bytes), d.Files, lock.Printable(d.Licence, 200), lock.Printable(d.About, 1000))
 	}
 	tw.Flush()
 	if answer.Disk != nil {

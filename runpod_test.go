@@ -22,14 +22,19 @@ type fakeRunPod struct {
 	calls   []string
 	cost    float64
 	name    any
+	stopAt  time.Time
 }
 
 func (f *fakeRunPod) pod() map[string]any {
-	return map[string]any{
+	answer := map[string]any{
 		"id": "pod1", "name": f.name, "status": f.status, "cost": f.cost, "startedAt": "2026-01-01T00:00:00Z",
 		"ssh": map[string]any{"direct": map[string]any{"host": "192.0.2.1", "port": 22022, "username": "root"}},
 		"gpu": map[string]any{"vcpuCount": 8, "memory": 64},
 	}
+	if !f.stopAt.IsZero() {
+		answer["stopAt"] = f.stopAt.UTC().Format(time.RFC3339)
+	}
+	return answer
 }
 
 func (f *fakeRunPod) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -315,5 +320,71 @@ func TestRunPodTooCostly(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".config/rlock/runpod/pod.json")); err == nil {
 		t.Error("the deleted pod is still recorded")
+	}
+}
+
+func TestRunPodWakesOnlyWhenStarted(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"ssh-keygen", "git"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	bin := buildRLock(t)
+	id := strings.Repeat("a", 24)
+	for name, tc := range map[string]struct {
+		status  string
+		args    []string
+		refused bool
+		calls   string
+	}{
+		"job cancel":         {"EXITED", []string{"job", "cancel", id}, true, ""},
+		"job collect":        {"EXITED", []string{"job", "collect", id}, true, ""},
+		"job edit":           {"EXITED", []string{"job", "edit", id, "-wait", "1h"}, true, ""},
+		"runpod cancel":      {"EXITED", []string{"runpod", "cancel", id}, true, ""},
+		"runpod collect":     {"EXITED", []string{"runpod", "collect", id}, true, ""},
+		"after an error":     {"ERROR", []string{"runpod", "cancel", id}, true, ""},
+		"runpod start":       {"EXITED", []string{"runpod", "start"}, false, "POST /pods/pod1/action start, PATCH /pods/pod1"},
+		"cancel on a pod up": {"RUNNING", []string{"job", "cancel", id}, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			tools := filepath.Join(home, "tools")
+			for _, dir := range []string{tools, filepath.Join(home, ".config/rlock/runpod"), filepath.Join(home, ".config/rlock/batches")} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(tools, "ssh"), []byte("#!/bin/sh\necho '{\"done\":true}'\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			api := &fakeRunPod{cost: 0.5, status: tc.status, stopAt: time.Now().Add(10 * time.Minute)}
+			server := httptest.NewServer(api)
+			t.Cleanup(server.Close)
+			settings, err := json.Marshal(map[string]any{"image": "image", "gpu": "GPU", "projects": []string{home}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeConfig(t, home, "runpod.json", string(settings))
+			writeConfig(t, home, "runpod/pod.json", `{"id":"pod1","ready":true}`)
+			record, err := json.Marshal(map[string]any{"id": id, "target": "runpod", "root": home, "parts": []string{"main"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeConfig(t, home, "batches/"+id+".json", string(record))
+			cmd := exec.Command(bin, tc.args...)
+			cmd.Dir, cmd.Env = home, []string{"HOME=" + home, "PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH"), "RUNPOD_API_KEY=test-key", "RLOCK_RUNPOD_API=" + server.URL}
+			out, err := cmd.CombinedOutput()
+			if tc.refused && (err == nil || !strings.Contains(string(out), "only rlock runpod start")) {
+				t.Errorf("rlock %v = %v %s", tc.args, err, out)
+			}
+			if !tc.refused && err != nil {
+				t.Errorf("rlock %v = %v %s", tc.args, err, out)
+			}
+			if calls := strings.Join(api.seen(), ", "); calls != tc.calls {
+				t.Errorf("calls %q, want %q", calls, tc.calls)
+			}
+		})
 	}
 }

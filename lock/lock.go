@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const (
@@ -25,6 +26,8 @@ const (
 	turnsFile   = "turns.json"
 	gateFile    = "light.lock"
 	unknown     = "unknown"
+	nameLimit   = 80
+	whyLimit    = 500
 )
 
 // A run that waits for room, or to be alone, may be passed for this long.
@@ -141,22 +144,16 @@ type LightLease struct {
 }
 
 func (i Info) Label() string {
-	cmd := strings.Join(strings.Fields(i.Command), " ")
-	if len(cmd) > 70 {
-		cmd = cmd[:70] + "…"
-	}
-	who := i.Project
-	if i.Worktree != "" {
-		who += " [" + i.Worktree + "]"
-	}
-	return fmt.Sprintf("%s (`%s`, pid %d)", who, cmd, i.PID)
+	cmd := Printable(strings.Join(strings.Fields(i.Command), " "), 70)
+	return fmt.Sprintf("%s (`%s`, pid %d)", i.name(), cmd, i.PID)
 }
 
 func (i Info) name() string {
+	who := Printable(i.Project, nameLimit)
 	if i.Worktree != "" {
-		return i.Project + " [" + i.Worktree + "]"
+		who += " [" + Printable(i.Worktree, nameLimit) + "]"
 	}
-	return i.Project
+	return who
 }
 
 func (i Info) Age() time.Duration {
@@ -174,8 +171,28 @@ func DefaultRoot() string {
 	return filepath.Join(home, ".local", "state", "rlock")
 }
 
+func ValidName(name string) bool {
+	return validName.MatchString(name) && !reserved[name]
+}
+
+func Printable(text string, limit int) string {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsGraphic(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, text)
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return text
+}
+
 func Open(root, name string) (*Resource, error) {
-	if !validName.MatchString(name) || reserved[name] {
+	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid resource name %q", name)
 	}
 	dir := filepath.Join(root, name)
@@ -197,7 +214,7 @@ func List(root string) ([]State, error) {
 	}
 	var states []State
 	for _, e := range entries {
-		if !e.IsDir() || !validName.MatchString(e.Name()) || reserved[e.Name()] {
+		if !e.IsDir() || !ValidName(e.Name()) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(root, e.Name(), queueDir)); err != nil {
@@ -589,7 +606,7 @@ func after(first Info) Reason {
 		why.Kind = WaitMustFinish
 	}
 	if first.Why != "" && !strings.HasPrefix(first.Why, "it comes after ") {
-		why.Text += ": " + first.Why
+		why.Text += ": " + Printable(first.Why, whyLimit)
 	}
 	return why
 }

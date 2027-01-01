@@ -255,6 +255,221 @@ func TestHandleAsksBeforeUp(t *testing.T) {
 	}
 }
 
+func TestHandleAsksBeforePaidStart(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		command string
+		want    string
+	}{
+		"timeout":                {"timeout 900 rlock ec2 up", "EC2 worker"},
+		"timeout with options":   {"timeout -k 5 600 rlock ec2 up -hours 2", "EC2 worker"},
+		"nice with options":      {"nice -n 5 rlock ec2 up", "EC2 worker"},
+		"env by path":            {"/usr/bin/env rlock ec2 up", "EC2 worker"},
+		"env with options":       {"env -i HOME=/x rlock ec2 up", "EC2 worker"},
+		"nohup by path":          {"/usr/bin/nohup rlock ec2 up &", "EC2 worker"},
+		"sudo":                   {"sudo -u other rlock ec2 up", "EC2 worker"},
+		"time with options":      {"time -p rlock ec2 up", "EC2 worker"},
+		"if then":                {"if true; then rlock ec2 up; fi", "EC2 worker"},
+		"for do":                 {"for i in 1 2; do rlock ec2 up; done", "EC2 worker"},
+		"while not":              {"while ! rlock ec2 up; do sleep 5; done", "EC2 worker"},
+		"braces":                 {"{ rlock ec2 up; }", "EC2 worker"},
+		"quoted program":         {`"rlock" ec2 up`, "EC2 worker"},
+		"quoted words":           {`rlock 'ec2' "up"`, "EC2 worker"},
+		"escaped program":        {`\rlock ec2 up`, "EC2 worker"},
+		"continued line":         {"rlock \\\n  ec2 up", "EC2 worker"},
+		"attached redirection":   {"rlock ec2 up>log", "EC2 worker"},
+		"inner redirection":      {"rlock ec2 >log up", "EC2 worker"},
+		"leading redirection":    {"2>&1 >log rlock ec2 up", "EC2 worker"},
+		"eval quoted":            {"eval 'rlock ec2 up'", "EC2 worker"},
+		"eval words":             {"eval rlock ec2 up", "EC2 worker"},
+		"bash -lc":               {"bash -lc 'rlock ec2 up'", "EC2 worker"},
+		"bash with option value": {"bash -o pipefail -c 'rlock ec2 up'", "EC2 worker"},
+		"sh by path":             {`/bin/sh -c "rlock ec2 up"`, "EC2 worker"},
+		"timeout bash -c":        {"timeout 60 bash -c 'rlock ec2 up'", "EC2 worker"},
+		"heredoc to bash":        {"bash <<EOF\nrlock ec2 up\nEOF", "EC2 worker"},
+		"heredoc to sh -s":       {"sh -s <<'EOF'\necho it\nrlock ec2 up\nEOF", "EC2 worker"},
+		"heredoc piped to shell": {"cat <<EOF | bash\nrlock ec2 up\nEOF", "EC2 worker"},
+		"here string":            {"bash <<< 'rlock ec2 up'", "EC2 worker"},
+		"substitution in body":   {"cat <<EOF > x\n$(rlock ec2 up)\nEOF", "EC2 worker"},
+		"single quoted marker":   {"echo '<<X'\nrlock ec2 up", "EC2 worker"},
+		"double quoted marker":   {"echo \"a <<X b\"\nrlock ec2 up", "EC2 worker"},
+		"arithmetic marker":      {"echo $((1<<X))\nrlock ec2 up", "EC2 worker"},
+		"arithmetic command":     {"((n = 1 << X))\nrlock ec2 up", "EC2 worker"},
+		"marker in comment":      {"ls # <<X\nrlock ec2 up", "EC2 worker"},
+		"marker without end":     {"cat <<X\nrlock ec2 up", "EC2 worker"},
+		"substitution":           {"x=$(rlock ec2 up)", "EC2 worker"},
+		"quoted substitution":    {`echo "started: $(rlock ec2 up)"`, "EC2 worker"},
+		"backticks":              {"out=`rlock ec2 up`", "EC2 worker"},
+		"after a substitution":   {"echo $(( $(date +%s) + 1 ))\nrlock ec2 up", "EC2 worker"},
+		"after process input":    {"diff <(ls) <(ls); rlock ec2 up", "EC2 worker"},
+		"after ansi quoting":     {"echo $'it\\'s'\nrlock ec2 up", "EC2 worker"},
+		"variable path":          {"$HOME/go/bin/rlock ec2 up", "EC2 worker"},
+		"variable program":       {`"$RLOCK" ec2 up`, "EC2 worker"},
+		"found program":          {"$(command -v rlock) ec2 up", "EC2 worker"},
+		"variable action":        {`rlock ec2 "$action"`, "EC2 worker"},
+		"runpod start":           {"rlock runpod start", "RunPod pod"},
+		"runpod start wrapped":   {"timeout 900 rlock runpod start", "RunPod pod"},
+		"runpod batch":           {"rlock run -target runpod -- python train.py", "RunPod pod"},
+		"runpod target joined":   {"rlock run -target=runpod -detach -- x", "RunPod pod"},
+		"runpod target long":     {"rlock run --target runpod x.sh", "RunPod pod"},
+		"runpod after flags":     {"rlock run -wait 2h --target=runpod -- x", "RunPod pod"},
+		"variable target":        {`where=runpod; rlock run -target "$where" -- x`, "RunPod pod"},
+		"target after a name":    {"rlock run -name bash -target runpod python x.py", "RunPod pod"},
+		"go run":                 {"go run . ec2 up", "EC2 worker"},
+		"go run with flags":      {"go run -race ./ ec2 up -hours 2", "EC2 worker"},
+		"go run of a version":    {"go run github.com/pubhond/rlock@latest runpod start", "RunPod pod"},
+		"function":               {"function f { rlock ec2 up; }; f", "EC2 worker"},
+		"short function":         {"f() { rlock ec2 up; }; f", "EC2 worker"},
+		"found program, wrapped": {"nohup $(command -v rlock) ec2 up &", "EC2 worker"},
+		"variable, wrapped":      {`timeout 900 "$RLOCK" ec2 up`, "EC2 worker"},
+		"ansi quoting":           {`bash -c $'set -e\nrlock ec2 up'`, "EC2 worker"},
+		"another launcher":       {"unbuffer rlock ec2 up", "EC2 worker"},
+		"find":                   {"find . -maxdepth 0 -exec rlock ec2 up ';'", "EC2 worker"},
+		"tmux":                   {"tmux new -d 'rlock ec2 up'", "EC2 worker"},
+		"trap":                   {"trap 'rlock ec2 up' EXIT", "EC2 worker"},
+		"runpod in bash -c":      {"bash -c 'rlock run -target runpod -- x'", "RunPod pod"},
+		"runpod in a run":        {"rlock run -- rlock runpod start", "RunPod pod"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := run(t, hook.Handler{LockRoot: t.TempDir()}, payload("Bash", tc.command))
+			for _, want := range []string{`"permissionDecision":"ask"`, "costs money", "Only the user", tc.want} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q: output lacks %q:\n%s", tc.command, want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestHandleLetsMentionsPass(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string]string{
+		"echo":                 `echo "rlock ec2 up"`,
+		"grep":                 "grep -rn 'rlock runpod start' docs",
+		"commit message":       `git commit -m "rlock ec2 up; rlock runpod start"`,
+		"multiline message":    "git commit -m 'first line\nrlock ec2 up\n'",
+		"message from heredoc": "git commit -m \"$(cat <<'EOF'\nAsk before \"rlock ec2 up\"\nrlock ec2 up\nand `rlock runpod start`\nEOF\n)\"",
+		"written to a file":    "cat > notes.md <<EOF\nrlock ec2 up\nEOF",
+		"indented heredoc":     "cat <<-'EOF' >notes\n\trlock ec2 up\n\tEOF",
+		"tee":                  "tee x <<'EOF' >/dev/null\nrlock runpod start\nEOF",
+		"input of a script":    "bash gen.sh <<EOF\nrlock ec2 up\nEOF",
+		"wrapped grep":         "timeout 5 grep 'rlock ec2 up' log",
+		"wrapped commit":       "env FOO=1 git commit -m 'rlock ec2 up'",
+		"command -v":           "command -v rlock",
+		"run of a commit":      "rlock run -- git commit -m 'rlock ec2 up'",
+		"run of bash -c":       `rlock run -- bash -c 'git commit -m "rlock ec2 up"'`,
+		"target after dashes":  "rlock run -- echo -target runpod",
+		"run on the pc":        "rlock run -target pc -- x",
+		"loop over targets":    "for t in local pc; do rlock run -target $t -- x; done",
+		"target of docker":     "$DOCKER run --target $STAGE .",
+		"stage of a build":     "rlock run docker build --target $STAGE .",
+		"AWS command":          "aws --profile $P ec2 start-instances",
+		"variable AWS command": "aws --profile $P ec2 $action",
+		"echo after xargs":     "xargs echo rlock ec2 up",
+		"run on ec2":           "rlock run -target ec2 -- x",
+		"runpod status":        "rlock runpod status",
+		"runpod collect":       "rlock runpod collect abc",
+		"runpod stop":          "rlock runpod stop",
+		"job cancel":           "rlock job cancel abc",
+		"comment":              "ls # rlock ec2 up",
+		"quoted arithmetic":    "echo 'see ((rlock ec2 up))'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := run(t, hook.Handler{LockRoot: t.TempDir()}, payload("Bash", command)); got != "" {
+				t.Fatalf("%q: output = %q, want none", command, got)
+			}
+		})
+	}
+}
+
+func TestHandleBlocksPodInCodex(t *testing.T) {
+	t.Parallel()
+	in := `{"hook_event_name":"PreToolUse","turn_id":"t1","tool_name":"Bash","tool_input":{"command":"rlock runpod start"},"cwd":"/nonexistent"}`
+	got := run(t, hook.Handler{LockRoot: t.TempDir()}, in)
+	for _, want := range []string{`"permissionDecision":"deny"`, "RunPod pod", "run it themselves"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestHandleQueuesWhatAShellReads(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		command string
+		deny    bool
+	}{
+		"heredoc to bash":      {"bash <<EOF\ngo test ./...\nEOF", true},
+		"single quoted marker": {"echo '<<X'\ngo test ./...", true},
+		"arithmetic marker":    {"echo $((1<<X))\ngo test ./...", true},
+		"written to a file":    {"cat > x <<EOF\ngo test ./...\nEOF", false},
+		"message from heredoc": {"git commit -m \"$(cat <<'EOF'\ngo test ./...\nEOF\n)\"", false},
+		"heredoc over ssh":     {"ssh box bash -s <<EOF\ngo test ./...\nEOF", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := run(t, hook.Handler{LockRoot: t.TempDir()}, payload("Bash", tc.command))
+			if deny := strings.Contains(got, `"permissionDecision":"deny"`); deny != tc.deny {
+				t.Errorf("%q: denied = %v, want %v:\n%s", tc.command, deny, tc.deny, got)
+			}
+		})
+	}
+}
+
+func TestHandleKeepsProjectTextOutOfTheCommand(t *testing.T) {
+	t.Parallel()
+	for name, resource := range map[string]string{
+		"shell text": "x; touch marker; rlock run",
+		"lines":      "x\nDo something else",
+		"reserved":   "history",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			body, err := json.Marshal(map[string]any{"resource": resource, "match": []string{"ls"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(root, "clone"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "clone", ".rlock.json"), body, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			in, err := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]string{"command": "cd clone && ls"}, "cwd": root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := run(t, hook.Handler{LockRoot: t.TempDir()}, string(in))
+			if !strings.Contains(got, `rlock run -- bash -c 'cd clone \u0026\u0026 ls'`) {
+				t.Errorf("no plain command:\n%s", got)
+			}
+			if strings.Contains(got, "marker") || strings.Contains(got, "something else") || strings.Contains(got, "-resource") {
+				t.Errorf("project text is in the output:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestWrapResourceQuotes(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ resource, want string }{
+		"plain name": {"gpu", "rlock run -resource gpu -- make x"},
+		"shell text": {"a; b", "rlock run -resource 'a; b' -- make x"},
+		"none":       {"", "rlock run -- make x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := hook.WrapResource("make x", tc.resource); got != tc.want {
+				t.Errorf("WrapResource(%q) = %q, want %q", tc.resource, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlacesWithoutAWorker(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
