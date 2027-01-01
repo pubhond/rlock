@@ -327,7 +327,7 @@ func (c connection) sync(ctx context.Context, local, remote string, upload bool)
 	flags := []string{"-rltpc", "--delete"}
 	if !upload {
 		from, to = to, from
-		flags = []string{"-rt", "--exclude=/done.json"}
+		flags = []string{"-rt", "--partial", "--exclude=/done.json"}
 	}
 	cmd := exec.CommandContext(ctx, "rsync", append(flags, "--rsync-path=flock -s queue/transfer rsync", "-z", "-e", strings.Join(opts, " "), "--", from, to)...)
 	cmd.Stderr = os.Stderr

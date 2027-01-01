@@ -528,10 +528,17 @@ func (p Plan) collect(ctx context.Context, id string, rec history.Run) bool {
 		fmt.Fprintln(os.Stderr, "[rlock] saving output to", out)
 	}
 	ok := true
-	pull := func(path, dst string) bool {
-		cmd := exec.CommandContext(ctx, "rsync", "-rt", "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/"+path, dst)
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+	pull := func(part, from, folder string, pick func(string) string) bool {
+		err := Receive(id+"-"+part, out, func(dir string) error {
+			dst := filepath.Join(dir, folder)
+			if err := os.MkdirAll(dst, 0700); err != nil {
+				return err
+			}
+			cmd := exec.CommandContext(ctx, "rsync", "-rt", "--partial", "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/"+from, dst+"/")
+			cmd.Stderr = os.Stderr
+			return cmd.Run()
+		}, pick)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "[rlock] retrieval failed, retained job", id, err)
 			return false
 		}
@@ -548,26 +555,30 @@ func (p Plan) collect(ctx context.Context, id string, rec history.Run) bool {
 			fmt.Fprintln(os.Stderr, "[rlock] could not save result:", err)
 		}
 		log := filepath.Join(out, "run.log")
-		if pull("log", log) {
+		if pull("log", "log", ".", func(name string) string {
+			if name == "log" {
+				return "run.log"
+			}
+			return ""
+		}) {
 			fmt.Fprintln(os.Stderr, "[rlock] output:", log)
 		} else {
 			ok = false
 		}
 	}
-	for _, path := range p.Project.Artifacts {
+	for i, path := range p.Project.Artifacts {
 		probe := append(strings.Fields(sshOptions), p.Host, "test", "-e", workspace(id)+"/src/"+path)
 		check := exec.CommandContext(ctx, "ssh", probe...)
 		if err := check.Run(); err != nil && check.ProcessState != nil && check.ProcessState.ExitCode() == 1 {
 			continue
 		}
-		dir := filepath.Join(out, filepath.Dir(path))
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			ok = false
-			continue
-		}
-		if pull("src/"+path, dir+"/") {
-			fmt.Fprintln(os.Stderr, "[rlock] report:", filepath.Join(out, path))
+		if pull(fmt.Sprint("report", i), "src/"+path, filepath.Dir(path), func(name string) string {
+			if within(name, filepath.Clean(path)) {
+				return name
+			}
+			return ""
+		}) {
+			fmt.Fprintln(os.Stderr, "[rlock] report:", filepath.Join(out, heldName(path)))
 		} else {
 			ok = false
 		}
@@ -576,6 +587,9 @@ func (p Plan) collect(ctx context.Context, id string, rec history.Run) bool {
 }
 
 func artifactDir(root, id string) (string, error) {
+	if !validID.MatchString(id) {
+		return "", errors.New("invalid job id")
+	}
 	base := filepath.Join(root, ".rlock-artifacts")
 	if err := os.Mkdir(base, 0700); err != nil && !os.IsExist(err) {
 		return "", err

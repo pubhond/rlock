@@ -292,11 +292,11 @@ func command(cmd *exec.Cmd) error {
 	return cmd.Run()
 }
 
-func (c connection) collect(ctx context.Context, key, dst string) (int, error) {
+func (c connection) collect(ctx context.Context, worker, key, dst string) (int, error) {
 	if err := command(c.ssh(ctx, "follow", key)); err != nil {
 		return 125, fmt.Errorf("follow interrupted, retry rlock ec2 collect %s: %w", key, err)
 	}
-	if err := c.sync(ctx, dst, "jobs/"+key+"/results", false); err != nil {
+	if err := c.results(ctx, key+"-"+worker, key, dst); err != nil {
 		return 125, err
 	}
 	return c.exitCode(ctx, key)

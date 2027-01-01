@@ -336,8 +336,10 @@ func TestAttend(t *testing.T) {
 func TestAttendBringsFilesBack(t *testing.T) {
 	x := newCrossing(t, map[string]any{"follow": []step{{"text": "done\n"}}})
 	writeFiles(t, x.dir, map[string]string{
-		"results/main/changes.json":       `{"Changed":["src/a.txt","src/new.txt"],"Deleted":[],"omitted":""}`,
+		"results/main/changes.json":       `{"Changed":["src/a.txt","src/new.txt","src/web/Agents.md","src/../escaped.txt"],"Deleted":[],"omitted":""}`,
 		"results/main/returned/src/a.txt": "two", "results/main/returned/src/new.txt": "new",
+		"results/main/returned/src/web/Agents.md": "theirs", "results/main/returned/escaped.txt": "x",
+		"results/main/kept/src/CLAUDE.md": "x", "results/main/kept/src/.claude/settings.json": "x", "results/main/kept/src/fake.txt": "x", "results/done.json": "x", "results/CLAUDE.md": "x", "results/main/files/Claude.md": "x",
 	})
 	sent, err := x.send(t.Context())
 	if err != nil {
@@ -352,6 +354,29 @@ func TestAttendBringsFilesBack(t *testing.T) {
 			t.Errorf("%s = %q, %v", name, got, err)
 		}
 	}
+	for _, name := range []string{"web/Agents.md", "../escaped.txt"} {
+		if _, err := os.Lstat(filepath.Join(x.repo, name)); !os.IsNotExist(err) {
+			t.Errorf("%s came back: %v", name, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(ec2.ResultsDir(), sent.ID(), "main/kept/src/web/Agents.md.held")); err != nil || string(got) != "theirs" {
+		t.Errorf("kept = %q, %v", got, err)
+	}
+	if got := heldNames(t, filepath.Join(ec2.ResultsDir(), sent.ID())); !slices.Equal(got, []string{"done.json", "main/changes.json", "main/files/Claude.md.held", "main/kept/src/web/Agents.md.held", "main/run.log"}) {
+		t.Errorf("results = %q", got)
+	}
+	writeFiles(t, x.dir, map[string]string{"results/main/changes.json": `{"Changed":["src/web/Agents.md","src/gone.txt"],"Deleted":[]}`})
+	broken, err := x.send(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broken.Close()
+	if code, err := broken.Attend(t.Context(), &bytes.Buffer{}); code != 0 || err == nil || !strings.Contains(err.Error(), "gone.txt") {
+		t.Errorf("attend = %d, %v, want an error about gone.txt", code, err)
+	}
+	if got := heldNames(t, filepath.Join(ec2.ResultsDir(), broken.ID(), "main/returned")); !slices.Contains(got, "src/web/Agents.md.held") || slices.Contains(got, "src/web/Agents.md") {
+		t.Errorf("left %q", got)
+	}
 	writeFiles(t, x.dir, map[string]string{"results/main/changes.json": `{"Changed":[],"Deleted":[],"omitted":"it changed 6000 files, too many to copy back"}`})
 	again, err := x.send(t.Context())
 	if err != nil {
@@ -360,6 +385,54 @@ func TestAttendBringsFilesBack(t *testing.T) {
 	defer again.Close()
 	if code, err := again.Attend(t.Context(), &bytes.Buffer{}); code != 0 || err == nil || !strings.Contains(err.Error(), "too many") {
 		t.Errorf("attend = %d, %v, want an error about too many files", code, err)
+	}
+}
+
+func heldNames(t *testing.T, dir string) []string {
+	t.Helper()
+	var found []string
+	err := filepath.WalkDir(dir, func(at string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() != ".keep" {
+			found = append(found, strings.TrimPrefix(at, dir+"/"))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func TestRemovalFetchesResults(t *testing.T) {
+	x := newCrossing(t, map[string]any{"follow": []step{{"text": "done\n"}}, "test_code": 0})
+	writeFiles(t, x.dir, map[string]string{
+		"results/main/changes.json":            `{"Changed":["src/a.txt","src/CLAUDE.md"],"Deleted":[],"omitted":""}`,
+		"results/main/returned/src/a.txt":      "two",
+		"results/main/returned/src/CLAUDE.md":  "theirs",
+		"results/main/kept/src/.mcp.json":      "x",
+		"results/main/files/report/GEMINI.md":  "x",
+		"results/main/files/report/index.html": "page",
+	})
+	sent, err := x.send(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sent.Close()
+	if err := x.manager.Down(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(ec2.ResultsDir(), sent.ID())
+	if got := heldNames(t, dir); !slices.Equal(got, []string{"done.json", "main/changes.json", "main/files/report/GEMINI.md.held", "main/files/report/index.html", "main/returned/src/CLAUDE.md.held", "main/returned/src/a.txt", "main/run.log"}) {
+		t.Errorf("results = %q", got)
+	}
+	if code, err := sent.Attend(t.Context(), &bytes.Buffer{}); code != 0 || err != nil {
+		t.Errorf("attend = %d, %v", code, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(x.repo, "a.txt")); err != nil || string(got) != "two" {
+		t.Errorf("a.txt = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "main/kept/src/CLAUDE.md.held")); err != nil || string(got) != "theirs" {
+		t.Errorf("kept = %q, %v", got, err)
 	}
 }
 

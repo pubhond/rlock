@@ -25,7 +25,7 @@ Writes `.rlock.json`, seeded from Makefile targets containing `test`, `e2e`, `in
 - Global defaults: `~/.config/rlock/config.json` (same shape; `RLOCK_CONFIG` overrides the path).
 - [Settings](configuration.md) lists everything that can go in these files.
 
-State and history live in `~/.local/state/rlock/` (`RLOCK_DIR` overrides). `history` is reserved and cannot be used as a resource name.
+State and history live in `~/.local/state/rlock/` (`RLOCK_DIR` overrides). `history` and `incoming` are reserved and cannot be used as resource names.
 
 ## Claude Code and Codex
 

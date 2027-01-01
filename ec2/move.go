@@ -259,7 +259,7 @@ func (s *Sent) fetch(ctx context.Context) (int, error) {
 	if err := os.MkdirAll(s.record.Dir(), 0700); err != nil {
 		return code, err
 	}
-	return code, s.worker.conn.sync(ctx, s.record.Dir(), "jobs/"+s.record.ID+"/results", false)
+	return code, s.worker.conn.results(ctx, s.record.ID, s.record.ID, s.record.Dir())
 }
 
 func (s *Sent) returns(ctx context.Context, code int) error {

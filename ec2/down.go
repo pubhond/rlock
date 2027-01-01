@@ -361,7 +361,7 @@ func (c Config) fetch(ctx context.Context, conn connection, id string) error {
 	if err := os.MkdirAll(r.Dir(), 0700); err != nil {
 		return err
 	}
-	if err := conn.sync(ctx, r.Dir(), "jobs/"+id+"/results", false); err != nil {
+	if err := conn.results(ctx, id, id, r.Dir()); err != nil {
 		return err
 	}
 	code, err := conn.exitCode(ctx, id)

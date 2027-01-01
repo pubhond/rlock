@@ -38,7 +38,7 @@ const (
 
 var (
 	validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	reserved  = map[string]bool{"history": true}
+	reserved  = map[string]bool{"history": true, "incoming": true}
 )
 
 type Info struct {

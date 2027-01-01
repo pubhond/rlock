@@ -347,7 +347,7 @@ func (c Config) collectPool(ctx context.Context, connections map[string]connecti
 		conn := connections[name]
 		result := &results[i]
 		wg.Go(func() {
-			result.code, result.err = conn.collect(ctx, key, dst)
+			result.code, result.err = conn.collect(ctx, name, key, dst)
 			if result.err != nil {
 				result.err = fmt.Errorf("worker %s: %w", name, result.err)
 			}

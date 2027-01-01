@@ -245,6 +245,367 @@ func TestCarryReturn(t *testing.T) {
 	}
 }
 
+type backCase struct {
+	command  string
+	settings map[string]any
+	here     map[string]string
+	links    map[string]string
+	later    map[string]string
+	back     map[string]string
+	linked   map[string]string
+	want     map[string]string
+	fails    bool
+}
+
+func (tc backCase) run(t *testing.T) {
+	t.Helper()
+	s := newSite(t, tc.settings)
+	other, err := os.MkdirTemp("/tmp", "rlock-other-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(other) })
+	files, keep := t.TempDir(), filepath.Join(t.TempDir(), "keep")
+	at := strings.NewReplacer("REPO", s.repo, "SCRIPTS", s.scripts, "BARE", strings.TrimPrefix(s.scripts, "/"), "OTHER", other, "KEEP", keep, "FILES", files).Replace
+	write := func(all map[string]string) {
+		for name, body := range all {
+			put(t, filepath.Dir(at(name)), map[string]string{filepath.Base(name): body})
+		}
+	}
+	link := func(all map[string]string) {
+		for name, to := range all {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(at(name)), 0700), os.Symlink(at(to), at(name))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(tc.here)
+	c, _, sent := s.load(t, "bash", "-c", at(tc.command))
+	link(tc.links)
+	write(tc.later)
+	var changes remote.Changes
+	for name, body := range tc.back {
+		changes.Changed = append(changes.Changed, at(name))
+		put(t, files, map[string]string{remote.HeldName(at(name)): body})
+	}
+	for name := range tc.linked {
+		changes.Changed = append(changes.Changed, name)
+		link(map[string]string{"FILES/" + name: tc.linked[name]})
+	}
+	slices.Sort(changes.Changed)
+	err = c.Return(t.Context(), remote.Return{Files: files, Sent: sent, Home: workerHome, Keep: keep, Changes: changes})
+	if (err != nil) != tc.fails {
+		t.Errorf("err = %v, want one: %v", err, tc.fails)
+	}
+	for name, want := range tc.want {
+		if got := read(t, at(name)); got != want {
+			t.Errorf("%s = %q, want %q", at(name), got, want)
+		}
+	}
+}
+
+func TestCarryReturnStaysInside(t *testing.T) {
+	t.Parallel()
+	logs := map[string]string{"SCRIPTS/logs/old.txt": "old"}
+	for name, tc := range map[string]backCase{
+		"a name that leaves the checkout": {
+			command: "true",
+			back:    map[string]string{"src/../escaped.txt": "x", "src/web/../../escaped2.txt": "x", "src//web/double.ts": "x", "src/web/page.ts": "two"},
+			want:    map[string]string{"REPO/../escaped.txt": "", "REPO/../escaped2.txt": "", "REPO/web/double.ts": "", "REPO/web/page.ts": "two"},
+		},
+		"a name that leaves a shared folder": {
+			command: "ls SCRIPTS/logs", here: logs,
+			back: map[string]string{"rootSCRIPTS/logs/../../rlock-carry-escaped/x.txt": "x", "rootSCRIPTS/logs/new.txt": "new"},
+			want: map[string]string{"/tmp/rlock-carry-escaped/x.txt": "", "SCRIPTS/logs/new.txt": "new"},
+		},
+		"a name below neither folder": {
+			command: "ls SCRIPTS/logs", here: logs,
+			back: map[string]string{"BARE/logs/new.txt": "x"},
+			want: map[string]string{"SCRIPTS/logs/new.txt": ""},
+		},
+		"a linked folder that leaves the checkout": {
+			command: "true",
+			links:   map[string]string{"REPO/web/out": "OTHER"},
+			back:    map[string]string{"src/web/out/x.ts": "x", "src/web/out/deep/y.ts": "y", "src/web/page.ts": "two"},
+			want:    map[string]string{"OTHER/x.ts": "", "OTHER/deep/y.ts": "", "KEEP/src/web/out/x.ts": "x", "KEEP/src/web/out/deep/y.ts": "y", "REPO/web/page.ts": "two"},
+		},
+		"a linked folder inside the checkout": {
+			command: "true", here: map[string]string{"REPO/secret/plan.md": "x", "REPO/.claude/settings.json": "mine"},
+			links: map[string]string{"REPO/plans": "secret", "REPO/docs": ".claude"},
+			back:  map[string]string{"src/plans/plan.md": "theirs", "src/docs/settings.json": "theirs", "src/docs/new.md": "theirs"},
+			want:  map[string]string{"REPO/secret/plan.md": "x", "REPO/.claude/settings.json": "mine", "REPO/.claude/new.md": "", "KEEP/src/plans/plan.md": "theirs", "KEEP/src/docs/new.md": "theirs"},
+		},
+		"a linked folder in a shared folder": {
+			command: "ls SCRIPTS/logs", here: logs,
+			links: map[string]string{"SCRIPTS/logs/latest": "OTHER"},
+			back:  map[string]string{"rootSCRIPTS/logs/latest/x.txt": "x"},
+			want:  map[string]string{"OTHER/x.txt": "", "KEEP/rootSCRIPTS/logs/latest/x.txt": "x"},
+		},
+		"a linked file here": {
+			command: "true", here: map[string]string{"OTHER/target.ts": "one"},
+			links: map[string]string{"REPO/web/linked.ts": "OTHER/target.ts"},
+			back:  map[string]string{"src/web/linked.ts": "x"},
+			want:  map[string]string{"OTHER/target.ts": "one", "KEEP/src/web/linked.ts": "x"},
+		},
+		"a returned link": {
+			command: "true", here: map[string]string{"OTHER/private.txt": "secret"}, fails: true,
+			linked: map[string]string{"src/web/link.ts": "OTHER/private.txt", "src/web/page.ts": "OTHER/private.txt"},
+			back:   map[string]string{"src/web/new.ts": "new"},
+			want:   map[string]string{"REPO/web/link.ts": "", "REPO/web/page.ts": "one", "KEEP/src/web/link.ts": "", "KEEP/src/web/page.ts": "", "REPO/web/new.ts": "new"},
+		},
+		"ignored files beside a name that looks like a pattern": {
+			command: "true",
+			back:    map[string]string{"src/:(x": "x", "src/web/x.log": "noise", "src/web/new.ts": "new"},
+			want:    map[string]string{"REPO/web/x.log": "", "REPO/web/new.ts": "new", "REPO/:(x": "x"},
+		},
+		"an excluded folder in other letters": {
+			command: "true",
+			back:    map[string]string{"src/Secret/new.md": "x", "src/\u017fecret/newer.md": "x", "src/.\u017fsh/config": "x", "src/.\u00dfh/config2": "x"},
+			want:    map[string]string{"REPO/Secret/new.md": "", "REPO/\u017fecret/newer.md": "", "REPO/.\u017fsh/config": "", "REPO/.\u00dfh/config2": ""},
+		},
+		"a name with characters that nobody sees": {
+			command: "ls SCRIPTS/logs", here: logs,
+			back: map[string]string{"src/.g\u200cit/config": "x", "src/C\u200dLAUDE.md": "x", "src/web/.\ufeffenv": "x", "rootSCRIPTS/logs/a\u2060.txt": "x", "src/web/page.ts": "two"},
+			want: map[string]string{"REPO/.g\u200cit/config": "", "REPO/C\u200dLAUDE.md": "", "REPO/web/.\ufeffenv": "", "SCRIPTS/logs/a\u2060.txt": "", "KEEP/src/.g\u200cit/config": "", "REPO/web/page.ts": "two"},
+		},
+		"a new name that a disk can take for another": {
+			command: "true", settings: map[string]any{"exclude": []string{"geheim\u00e9"}},
+			here: map[string]string{"REPO/.gitignore": "keys/\nr\u00e9sum\u00e9/\n", "REPO/web/caf\u00e9/menu.ts": "one", "REPO/web/caf\u00e9/mine.ts": "one"}, later: map[string]string{"REPO/web/caf\u00e9/mine.ts": "mine"},
+			back: map[string]string{
+				"src/\u212aeys/x.txt": "x", "src/key\u017f/y.txt": "x", "src/re\u0301sume\u0301/x.txt": "x", "src/geheime\u0301/x.txt": "x", "src/web/cafe\u0301/other.ts": "x", "src/web/\u00e9t\u00e9.ts": "x",
+				"src/web/caf\u00e9/menu.ts": "two", "src/web/caf\u00e9/new.ts": "new", "src/web/caf\u00e9/mine.ts": "theirs",
+			},
+			want: map[string]string{
+				"REPO/\u212aeys/x.txt": "", "REPO/key\u017f/y.txt": "", "REPO/re\u0301sume\u0301/x.txt": "", "REPO/geheime\u0301/x.txt": "", "REPO/web/cafe\u0301/other.ts": "", "REPO/web/\u00e9t\u00e9.ts": "",
+				"KEEP/src/\u212aeys/x.txt": "x", "KEEP/src/re\u0301sume\u0301/x.txt": "x", "KEEP/src/geheime\u0301/x.txt": "x", "KEEP/src/web/\u00e9t\u00e9.ts": "x",
+				"REPO/web/caf\u00e9/menu.ts": "two", "REPO/web/caf\u00e9/new.ts": "new", "REPO/web/caf\u00e9/mine.ts": "mine", "KEEP/src/web/caf\u00e9/mine.ts": "theirs",
+			},
+		},
+		"a shared folder that is a link": {
+			command: "tool -d SCRIPTS/out -e SCRIPTS/way/deep -f SCRIPTS/gone", here: map[string]string{"REPO/.claude/settings.json": "mine", "OTHER/deep/x.txt": "x"},
+			links: map[string]string{"SCRIPTS/out": "REPO/.claude", "SCRIPTS/way": "OTHER", "SCRIPTS/gone": "OTHER/later"},
+			back:  map[string]string{"rootSCRIPTS/out/settings.json": "theirs", "rootSCRIPTS/out/new.txt": "x", "rootSCRIPTS/way/deep/new.txt": "x", "rootSCRIPTS/gone/new.txt": "x"},
+			want: map[string]string{
+				"REPO/.claude/settings.json": "mine", "REPO/.claude/new.txt": "", "OTHER/deep/new.txt": "", "OTHER/later/new.txt": "",
+				"KEEP/rootSCRIPTS/out/settings.json": "theirs", "KEEP/rootSCRIPTS/out/new.txt": "x", "KEEP/rootSCRIPTS/way/deep/new.txt": "x", "KEEP/rootSCRIPTS/gone/new.txt": "x",
+			},
+		},
+		"names that are not clean": {
+			command: "true",
+			back:    map[string]string{"src/web/./dot.ts": "x", "src/web/two\nlines.ts": "x", "src/web/car\rriage.ts": "x"},
+			want:    map[string]string{"REPO/web/dot.ts": "", "REPO/web/two\nlines.ts": "", "REPO/web/car\rriage.ts": ""},
+		},
+		"secrets in a shared folder": {
+			command: "ls SCRIPTS/logs", here: logs,
+			back: map[string]string{"rootSCRIPTS/logs/.kube/config": "x", "rootSCRIPTS/logs/.\u017f\u017fh/config": "x", "rootSCRIPTS/logs/.ENV": "x", "rootSCRIPTS/logs/.git-credential\u017f": "x", "rootSCRIPTS/logs/Node_Module\u017f/x.js": "x"},
+			want: map[string]string{
+				"SCRIPTS/logs/.kube/config": "", "SCRIPTS/logs/.\u017f\u017fh/config": "", "SCRIPTS/logs/.ENV": "", "SCRIPTS/logs/.git-credential\u017f": "", "SCRIPTS/logs/Node_Module\u017f/x.js": "",
+				"KEEP/rootSCRIPTS/logs/.kube/config": "", "KEEP/rootSCRIPTS/logs/.\u017f\u017fh/config": "", "KEEP/rootSCRIPTS/logs/.ENV": "", "KEEP/rootSCRIPTS/logs/.git-credential\u017f": "", "KEEP/rootSCRIPTS/logs/Node_Module\u017f/x.js": "",
+			},
+		},
+		"a script that becomes a text": {
+			command: "ls SCRIPTS/logs", here: map[string]string{"SCRIPTS/logs/tool": "#!/bin/sh\n"},
+			back: map[string]string{"rootSCRIPTS/logs/tool": "text"},
+			want: map[string]string{"SCRIPTS/logs/tool": "#!/bin/sh\n", "KEEP/rootSCRIPTS/logs/tool": "text"},
+		},
+		"another folder of the same name": {
+			command: "true",
+			back:    map[string]string{"src/web/secret/page.ts": "x"},
+			want:    map[string]string{"REPO/web/secret/page.ts": "x"},
+		},
+		"only the temporary folder is named": {
+			command: "ls /tmp SCRIPTS/logs", here: logs,
+			back: map[string]string{"rootOTHER/x.txt": "x", "rootSCRIPTS/logs/new.txt": "new"},
+			want: map[string]string{"OTHER/x.txt": "", "SCRIPTS/logs/new.txt": "new"},
+		},
+		"a file and a folder that do not exist yet": {
+			command: "tool -o SCRIPTS/out.txt -d SCRIPTS/new/deep",
+			back:    map[string]string{"rootSCRIPTS/out.txt": "out", "rootSCRIPTS/new/deep/a/b.txt": "deep", "rootSCRIPTS/else.txt": "x"},
+			want:    map[string]string{"SCRIPTS/out.txt": "out", "SCRIPTS/new/deep/a/b.txt": "deep", "SCRIPTS/else.txt": ""},
+		},
+		"programs outside the checkout": {
+			command: "ls SCRIPTS/logs", here: logs,
+			back: map[string]string{
+				"rootSCRIPTS/logs/run.sh": "x", "rootSCRIPTS/logs/tool": "#!/bin/sh\n", "rootSCRIPTS/logs/built": "\x7fELF...", "rootSCRIPTS/logs/Makefile": "x",
+				"rootSCRIPTS/logs/package.json": "{}", "rootSCRIPTS/logs/old.txt": "#!/bin/sh\n", "rootSCRIPTS/logs/report.json": "{}",
+			},
+			want: map[string]string{
+				"SCRIPTS/logs/run.sh": "", "SCRIPTS/logs/tool": "", "SCRIPTS/logs/built": "", "SCRIPTS/logs/Makefile": "", "SCRIPTS/logs/package.json": "",
+				"SCRIPTS/logs/old.txt": "old", "SCRIPTS/logs/report.json": "{}", "KEEP/rootSCRIPTS/logs/run.sh": "x", "KEEP/rootSCRIPTS/logs/old.txt": "#!/bin/sh\n",
+			},
+		},
+		"programs in the checkout": {
+			command: "true",
+			back:    map[string]string{"src/package.json": "{}", "src/Makefile": "all:", "src/web/run.sh": "#!/bin/sh\n"},
+			want:    map[string]string{"REPO/package.json": "{}", "REPO/Makefile": "all:", "REPO/web/run.sh": "#!/bin/sh\n"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.run(t)
+		})
+	}
+}
+
+func TestCarryReturnHoldsAgentFilesBack(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		".claude/settings.json", ".Claude/settings.json", "web/.claude/commands/x.md", ".codex/config.toml", ".agents/a.md", ".cursor/rules/x.mdc", ".vscode/tasks.json", ".idea/x.xml",
+		".husky/pre-commit", ".hu\u017fky/pre-push", ".devcontainer/devcontainer.json", ".gemini/settings.json", "CLAUDE.md", "web/Claude.md", "CLAUDE.local.md", "AGENTS.md", "AGENT\u017f.md", "AGENTS.override.md", "GEMINI.md",
+		".mcp.json", ".cursorrules", ".envrc", ".rlock.json", ".githooks/pre-commit", ".windsurf/rules.md", ".windsurfrules", ".zed/tasks.json", ".pre-commit-config.yaml", "lefthook.yml", ".lefthook.yml",
+		".pnpmfile.cjs", ".yarnrc.yml", ".mise.toml", "mise.toml", "opencode.json", "web/Copilot-Instructions.md",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parts := strings.Split(name, "/")
+			for i, part := range parts {
+				if part != "web" {
+					parts[i] = part + ".held"
+					break
+				}
+			}
+			kept := strings.Join(parts, "/")
+			backCase{
+				command: "ls SCRIPTS/logs", here: map[string]string{"SCRIPTS/logs/old.txt": "old", "REPO/" + name: "mine"}, later: map[string]string{"REPO/" + name: "mine"},
+				back: map[string]string{"src/" + name: "theirs", "rootSCRIPTS/logs/" + name: "theirs", "src/new/" + name: "theirs"},
+				want: map[string]string{
+					"REPO/" + name: "mine", "REPO/new/" + name: "", "SCRIPTS/logs/" + name: "",
+					"KEEP/src/" + kept: "theirs", "KEEP/src/new/" + kept: "theirs", "KEEP/rootSCRIPTS/logs/" + kept: "theirs",
+				},
+			}.run(t)
+		})
+	}
+}
+
+func TestCarryReturnWithoutAnAnswerAboutIgnoredFiles(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, nil)
+	logs := filepath.Join(s.scripts, "logs")
+	put(t, logs, map[string]string{"old.txt": "old"})
+	c, _, sent := s.load(t, "ls", logs)
+	git(t, s.repo, "update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,sub")
+	files := t.TempDir()
+	put(t, files, map[string]string{"src/sub/x": "x", "src/web/x.log": "noise", "src/web/page.ts": "two", "root" + logs + "/new.txt": "new"})
+	changes := remote.Changes{Changed: []string{"src/sub/x", "src/web/page.ts", "src/web/x.log", "root" + logs + "/new.txt"}}
+	err := c.Return(t.Context(), remote.Return{Files: files, Sent: sent, Home: workerHome, Keep: t.TempDir(), Changes: changes})
+	if err == nil {
+		t.Error("nobody is told that files are missing")
+	}
+	for path, want := range map[string]string{s.repo + "/web/page.ts": "one", s.repo + "/web/x.log": "", s.repo + "/sub/x": "", logs + "/new.txt": "new"} {
+		if got := read(t, path); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestCarryReturnKeepsToOneCheckout(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, map[string]any{"worktrees": true})
+	around := filepath.Join(s.scripts, "around")
+	inner := filepath.Join(around, "Inner")
+	git(t, s.repo, "worktree", "add", "-q", "-b", "inner", inner)
+	c, why, err := remote.NewCarry(s.config, inner, []string{"ls", around}, func(string) bool { return true })
+	if err != nil || why != "" {
+		t.Fatal(why, err)
+	}
+	files := t.TempDir()
+	names := []string{"root" + inner + "/secret/x.txt", "root" + inner + "/web/x.log", "root" + around + "/INNER/secret/y.txt", "root" + around + "/a.txt"}
+	for _, name := range names {
+		put(t, files, map[string]string{name: "x"})
+	}
+	if err := os.Chmod(filepath.Join(files, "root"+around+"/a.txt"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Return(t.Context(), remote.Return{Files: files, Sent: t.TempDir(), Home: workerHome, Keep: t.TempDir(), Changes: remote.Changes{Changed: names}}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(around + "/a.txt"); err != nil || info.Mode().Perm()&0111 != 0 {
+		t.Errorf("mode = %v, err = %v, want no program", info, err)
+	}
+	for path, want := range map[string]string{inner + "/secret/x.txt": "", inner + "/web/x.log": "", around + "/INNER/secret/y.txt": "", around + "/a.txt": "x"} {
+		if got := read(t, path); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestCarryReturnKeepsToTheInnerCheckout(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, map[string]any{"worktrees": true})
+	inner := filepath.Join(s.repo, "trees", "inner")
+	git(t, s.repo, "worktree", "add", "-q", "-b", "inner", inner)
+	put(t, s.repo, map[string]string{".gitignore": "*.log\ntrees\n"})
+	git(t, s.repo, "add", "-f", ".gitignore")
+	put(t, s.repo, map[string]string{".gitignore": "*.log\n"})
+	c, why, err := remote.NewCarry(s.config, filepath.Join(s.repo, "web"), []string{"ls", inner + "/web"}, func(string) bool { return true })
+	if err != nil || why != "" {
+		t.Fatal(why, err)
+	}
+	files, name := t.TempDir(), "root"+strings.TrimPrefix(inner, "/private")+"/secret/x.txt"
+	put(t, files, map[string]string{name: "x"})
+	if err := c.Return(t.Context(), remote.Return{Files: files, Sent: t.TempDir(), Home: workerHome, Keep: t.TempDir(), Changes: remote.Changes{Changed: []string{name}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, inner+"/secret/x.txt"); got != "" {
+		t.Errorf("wrote %q into a folder that stays out", got)
+	}
+}
+
+func TestCarryReturnSaysWhatItLeft(t *testing.T) {
+	s := newSite(t, nil)
+	c, _, sent := s.load(t, "ls", "/tmp")
+	changed := []string{"src/web/a\u200cb.ts"}
+	for _, name := range strings.Fields("a b c d e f g") {
+		changed = append(changed, "root/tmp/rlock-left-"+name+strings.Repeat("x", 300))
+	}
+	said, err := os.CreateTemp(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stderr
+	os.Stderr = said
+	err = c.Return(t.Context(), remote.Return{Files: t.TempDir(), Sent: sent, Home: workerHome, Keep: t.TempDir(), Changes: remote.Changes{Changed: changed}})
+	os.Stderr = was
+	text := read(t, said.Name())
+	if err != nil || strings.Count(text, "\n") != 2 || len(text) > 2000 {
+		t.Errorf("said %q, err = %v, want two short lines", text, err)
+	}
+	for _, want := range []string{"/tmp/rlock-left-a", "and 2 more", "everything shares", `a\u200cb.ts"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("said %q, want %q", text, want)
+		}
+	}
+}
+
+func TestCarryReturnNamesWhatItWrote(t *testing.T) {
+	s := newSite(t, nil)
+	c, _, sent := s.load(t, "true")
+	files, keep := t.TempDir(), filepath.Join(t.TempDir(), "keep")
+	put(t, s.repo, map[string]string{"web/page.ts": "mine"})
+	odd := "src/web/a\x1b[2Jb\u202e.ts"
+	put(t, files, map[string]string{"src/web/new.ts": "new", odd: "x", "src/web/page.ts": "theirs", remote.HeldName("src/CLAUDE.md"): "theirs"})
+	said, err := os.CreateTemp(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stderr
+	os.Stderr = said
+	err = c.Return(t.Context(), remote.Return{Files: files, Sent: sent, Home: workerHome, Keep: keep, Changes: remote.Changes{Changed: []string{"src/web/new.ts", odd, "src/web/page.ts", "src/CLAUDE.md", "src/web/gone\x1b.ts"}, Deleted: []string{"src/web/del\x1b.ts"}}})
+	os.Stderr = was
+	text := read(t, said.Name())
+	if err == nil || strings.Contains(text+err.Error(), "\x1b") || strings.Contains(text, "\u202e") {
+		t.Errorf("said %q, err = %q", text, err)
+	}
+	for _, want := range []string{
+		"copied back from EC2: " + s.repo + "/web/new.ts\n", `/web/a\x1b[2Jb\u202e.ts"`, `/web/del\x1b.ts"`,
+		"left " + s.repo + "/web/page.ts alone", keep + "/src/web/page.ts\n", "left " + s.repo + "/CLAUDE.md alone", keep + "/src/CLAUDE.md.held\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("said %q, want %q", text, want)
+		}
+	}
+}
+
 func TestCarryStaysInAGitHook(t *testing.T) {
 	s := newSite(t, nil)
 	t.Setenv("GIT_DIR", filepath.Join(s.repo, ".git"))

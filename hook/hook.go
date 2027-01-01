@@ -179,7 +179,7 @@ func (h Handler) elsewhere() string {
 	if !match.HasPC(h.GlobalConfig) {
 		return ""
 	}
-	return `- If a PC is set up for this project the command runs there, wrapper scripts included. Output streams back, and log files and changed files are copied back when it ends, not while it runs.
+	return `- If a PC is set up for this project the command runs there, wrapper scripts included. Output streams back, and log files and changed files are copied back when it ends, not while it runs. Files that configure an agent, such as CLAUDE.md, and scripts outside the project are kept apart, and rlock prints where.
 - If the PC is busy and this machine has room, the command runs here instead. Write it so it works on both, or use rlock run -target pc for one that only works on the PC.
 `
 }

@@ -160,6 +160,9 @@ func (p Plan) jobStatus(ctx context.Context, id string) (JobStatus, error) {
 	var s JobStatus
 	err := p.ask(ctx, &s, "job-status", id)
 	s.Host = p.Host
+	if err == nil && s.JobID != id {
+		return JobStatus{}, fmt.Errorf("%s answered about another job than %s", p.Host, id)
+	}
 	return s, err
 }
 
@@ -255,7 +258,7 @@ func (s JobStatus) describe(w io.Writer) {
 		line("log", strconv.FormatInt(s.LogBytes, 10)+" bytes")
 	}
 	for _, a := range s.Artifacts {
-		line("artifact", a.Path+" ("+size(a.SizeBytes)+")")
+		line("artifact", printable(a.Path)+" ("+size(a.SizeBytes)+")")
 	}
 	if s.ArtifactsTruncated {
 		line("artifact", "and more")
@@ -482,6 +485,7 @@ func (c *jobCommand) collect(args []string) error {
 	if err := sub.checkRoot(); err != nil {
 		return err
 	}
+	var returned error
 	rec, err := p.Result(id)
 	if err != nil {
 		if s.ExitCode != nil {
@@ -489,29 +493,34 @@ func (c *jobCommand) collect(args []string) error {
 		}
 		fmt.Fprintln(os.Stderr, "[rlock] this job left no result, so the files it changed are not known. Collecting its log and artifacts only.")
 		rec = history.Run{Host: p.Host, JobID: id, Command: s.Command, Project: s.Project, Resource: s.Resource, Start: s.QueuedAt, Outcome: history.Interrupted, ExitCode: noResultCode}
-	} else if err := sub.bringBack(c.ctx); err != nil {
-		return err
+	} else {
+		returned = sub.bringBack(c.ctx)
 	}
-	if !p.collect(c.ctx, id, rec) || !p.pullArtifacts(c.ctx, s) {
-		return fmt.Errorf("not everything of job %s could be copied, it is still on %s", id, p.Host)
+	saved := p.collect(c.ctx, id, rec)
+	if !p.pullArtifacts(c.ctx, s) || !saved {
+		return errors.Join(returned, fmt.Errorf("not everything of job %s could be copied, it is still on %s", id, p.Host))
 	}
 	r := collection{JobID: id, Host: p.Host, Status: s.Status, ExitCode: s.ExitCode, Artifacts: s.Artifacts}
 	if dir := filepath.Join(p.Root, ".rlock-artifacts", id); isDir(dir) {
 		r.Directory = dir
 	}
-	if *clean {
+	if *clean && returned == nil {
 		if err := p.command(c.ctx, "clean", id).Run(); err != nil {
 			return fmt.Errorf("everything was copied, but job %s could not be removed from %s: %w", id, p.Host, err)
 		}
 		forget(id)
 		r.Removed = true
 	}
-	return c.print(r, func(w io.Writer) {
+	shown := c.print(r, func(w io.Writer) {
 		fmt.Fprintf(w, "collected %s (%s)\n", id, r.Status)
 		if r.Directory != "" {
 			fmt.Fprintln(w, "files:", r.Directory)
 		}
 	})
+	if returned != nil {
+		returned = fmt.Errorf("not every file that job %s changed was copied back, it is still on %s: %w", id, p.Host, returned)
+	}
+	return errors.Join(returned, shown)
 }
 
 func isDir(path string) bool {
@@ -538,41 +547,41 @@ func (s submission) bringBack(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var kept []string
-	for name := range p.wanted(ctx, deleted) {
-		if _, _, ok := p.bundle.owner(name); ok {
-			kept = append(kept, name)
-		}
-	}
-	slices.Sort(kept)
-	if err := p.keepApart(ctx, s.ID, kept); err != nil {
-		return err
-	}
-	return p.without(kept).bringBack(ctx, s.ID, s.Home, shipped)
+	gone, incomplete := p.wanted(ctx, deleted)
+	maps.DeleteFunc(gone, func(_ string, to target) bool { return to.outside })
+	kept := slices.Sorted(maps.Keys(gone))
+	return errors.Join(incomplete, p.keepApart(ctx, s.ID, kept, gone), p.without(kept).bringBack(ctx, s.ID, s.Home, shipped))
 }
 
 // keepApart saves the job's version of files that were deleted here meanwhile.
-func (p Plan) keepApart(ctx context.Context, id string, names []string) error {
+func (p Plan) keepApart(ctx context.Context, id string, names []string, gone map[string]target) error {
 	if len(names) == 0 {
 		return nil
 	}
-	dir, err := artifactDir(p.Root, id)
+	files, done, err := p.pull(ctx, id, names)
 	if err != nil {
 		return err
 	}
-	kept := filepath.Join(dir, "returned")
-	if err := os.MkdirAll(kept, 0700); err != nil {
+	defer done()
+	dir, err := p.keptDir(id)
+	if err != nil {
 		return err
 	}
-	pull := exec.CommandContext(ctx, "rsync", "-rltz", "--files-from=-", "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/", kept+"/")
-	pull.Stdin, pull.Stderr = strings.NewReader(strings.Join(names, "\n")+"\n"), os.Stderr
-	if err := pull.Run(); err != nil {
-		return fmt.Errorf("copy changed files: %w", err)
-	}
+	var failed error
 	for _, name := range names {
-		fmt.Fprintf(os.Stderr, "[rlock] left %s alone: deleted here while the job ran. The version from %s is in %s\n", p.local(name), p.Host, filepath.Join(kept, name))
+		here := printable(gone[name].path())
+		err := plainFile(files, heldName(name))
+		kept := ""
+		if err == nil {
+			kept, err = keep(filepath.Join(files, heldName(name)), dir, name)
+		}
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("%s was deleted here while the job ran, and keeping the version from %s failed: %s", here, p.Host, printable(err.Error())))
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "[rlock] left %s alone: deleted here while the job ran. The version from %s is in %s\n", here, p.Host, printable(kept))
 	}
-	return nil
+	return failed
 }
 
 // pullArtifacts streams the files through rsync, so their size does not matter.
@@ -583,12 +592,11 @@ func (p Plan) pullArtifacts(ctx context.Context, s JobStatus) bool {
 	dir, err := artifactDir(p.Root, s.JobID)
 	out := filepath.Join(dir, artifactsName)
 	if err == nil {
-		err = os.MkdirAll(out, 0700)
-	}
-	if err == nil {
-		pull := exec.CommandContext(ctx, "rsync", "-rlt", "--safe-links", "--partial", "-e", "ssh "+sshOptions, p.Host+":"+workspace(s.JobID)+"/"+artifactsName+"/", out+"/")
-		pull.Stderr = os.Stderr
-		err = pull.Run()
+		err = Receive(s.JobID+"-artifacts", out, func(dir string) error {
+			pull := exec.CommandContext(ctx, "rsync", "-rt", "--partial", "-e", "ssh "+sshOptions, p.Host+":"+workspace(s.JobID)+"/"+artifactsName+"/", dir+"/")
+			pull.Stderr = os.Stderr
+			return pull.Run()
+		}, func(name string) string { return name })
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "[rlock] could not copy the artifacts, retained job", s.JobID, err)

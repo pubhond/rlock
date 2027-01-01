@@ -1,12 +1,14 @@
 #!/bin/bash
 # Stands in for rsync where it is not installed: whole copies, with $FIXTURE/pc as the PC.
 set -eu
-list= delete= paths=()
+list= delete= links= code=0 paths=()
 while [ $# -gt 0 ]; do
     case "$1" in
     -e) shift ;;
     --files-from=*) list="${1#*=}" ;;
     --delete) delete=1 ;;
+    --*) ;;
+    -*l* | -*a*) links=1 ;;
     -*) ;;
     *) paths+=("${1/#fixture:/$FIXTURE/pc/}") ;;
     esac
@@ -15,9 +17,12 @@ done
 from="${paths[0]}" to="${paths[1]}"
 if [ -n "$list" ]; then
     while IFS= read -r name; do
+        if [ ! -e "$from/$name" ] && [ ! -L "$from/$name" ]; then code=23; continue; fi
+        if [ -z "$links" ] && [ -L "$from/$name" ]; then continue; fi
         mkdir -p "$(dirname "$to/$name")"
         cp -pP "$from/$name" "$to/$name"
     done < "$list"
+    exit "$code"
 elif [ "${from%/}" != "$from" ]; then
     if [ -n "$delete" ]; then find "$to" -mindepth 1 -delete; fi
     mkdir -p "$to"

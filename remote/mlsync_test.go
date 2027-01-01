@@ -218,10 +218,10 @@ func TestPythonFoldersAreNotCopied(t *testing.T) {
 		if on {
 			want = 1
 		}
-		if got := plan.wanted(t.Context(), changed); len(got) != want || got["src/new.py"] != root+"/new.py" {
+		if got, err := plan.wanted(t.Context(), changed); err != nil || len(got) != want || got["src/new.py"].path() != root+"/new.py" {
 			t.Errorf("ml_sync %v: wanted %v, want %d", on, got, want)
 		}
-		if got := plan.wanted(t.Context(), []string{"src/pyvenv.cfg", "src/new.py"}); len(got) != 2 {
+		if got, err := plan.wanted(t.Context(), []string{"src/pyvenv.cfg", "src/new.py"}); err != nil || len(got) != 2 {
 			t.Errorf("ml_sync %v: an environment in the project folder hides the project: %v", on, got)
 		}
 	}
@@ -270,7 +270,7 @@ func TestReplace(t *testing.T) {
 					write(t, map[string]string{dst: local(tc.here)})
 				}
 				p := Plan{bundle: &bundle{cfg: Config{MLSync: on}, trees: []tree{{root: dir, at: sourceDir}}}}
-				changed, err := p.replace(from, shipped, dst, jobDir)
+				changed, err := p.replace(from, shipped, target{root: dir, rel: "deep/dst"}, jobDir)
 				if changed != tc.changed || (err != nil) != tc.conflict {
 					t.Errorf("ml_sync %v: changed = %v, err = %v", on, changed, err)
 				}
@@ -300,12 +300,12 @@ func TestReplaceRefusesLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Plan{bundle: &bundle{cfg: Config{MLSync: true}}}
-	for _, pair := range [][2]string{{dir + "/link", dir + "/new"}, {dir + "/other", dir + "/link"}} {
-		if changed, err := p.replace(pair[0], dir+"/file", pair[1], jobDir); changed || err == nil {
+	for _, pair := range [][2]string{{dir + "/link", "new"}, {dir + "/other", "link"}} {
+		if changed, err := p.replace(pair[0], dir+"/file", target{root: dir, rel: pair[1]}, jobDir); changed || err == nil {
 			t.Errorf("replaced %s with %s", pair[1], pair[0])
 		}
 	}
-	if err := p.keep(dir+"/link", dir+"/kept"); err == nil {
+	if _, err := keep(dir+"/link", dir, "kept"); err == nil {
 		t.Error("kept a link")
 	}
 }
@@ -351,17 +351,22 @@ func TestLargeFilesStayOutOfMemory(t *testing.T) {
 	p := Plan{bundle: &bundle{cfg: Config{MLSync: true}}}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	changed, err := p.replace(dir+"/from", dir+"/shipped", dir+"/dst", jobDir)
+	changed, err := p.replace(dir+"/from", dir+"/shipped", target{root: dir, rel: "dst"}, jobDir)
 	if !changed || err != nil {
 		t.Errorf("changed = %v, err = %v", changed, err)
 	}
-	if changed, err := p.replace(dir+"/from", dir+"/shipped", dir+"/edited", jobDir); changed || err == nil {
+	if changed, err := p.replace(dir+"/from", dir+"/shipped", target{root: dir, rel: "edited"}, jobDir); changed || err == nil {
 		t.Error("overwrote a large file that changed here")
 	}
-	if err := p.keep(dir+"/from", dir+"/kept"); err != nil {
+	if _, err := keep(dir+"/from", dir, "kept"); err != nil {
 		t.Error(err)
 	}
-	if err := streamCopy(dir+"/kept", dir+"/copied", 0600); err != nil {
+	into, err := openFolder(dir, ".", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer into.Close()
+	if err := streamCopy(dir+"/kept", into, "copied"); err != nil {
 		t.Error(err)
 	}
 	runtime.ReadMemStats(&after)
@@ -448,15 +453,254 @@ func TestReplaceFromAnotherDrive(t *testing.T) {
 		t.Skip("one drive")
 	}
 	p := Plan{bundle: &bundle{cfg: Config{MLSync: true}}}
-	if changed, err := p.replace(from+"/a", dir+"/none", dir+"/a", jobDir); !changed || err != nil {
+	if changed, err := p.replace(from+"/a", dir+"/none", target{root: dir, rel: "a"}, jobDir); !changed || err != nil {
 		t.Errorf("changed = %v, err = %v", changed, err)
 	}
-	if err := p.keep(from+"/b", dir+"/b"); err != nil {
+	if _, err := keep(from+"/b", dir, "b"); err != nil {
 		t.Error(err)
 	}
 	for _, name := range []string{"/a", "/b"} {
 		if data, err := os.ReadFile(dir + name); err != nil || string(data) != "\x00new" {
 			t.Errorf("%s = %q, err = %v", name, data, err)
+		}
+	}
+}
+
+func linkTo(t *testing.T, to, name string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(to, name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBringBackOnlyPlainFiles(t *testing.T) {
+	bin, err := filepath.Abs("testdata/mlsync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, on := range map[string]bool{"usual": false, "ml_sync": true} {
+		t.Run(name, func(t *testing.T) {
+			fixture, root, other := linuxDir(t), linuxDir(t), linuxDir(t)
+			t.Setenv("FIXTURE", fixture)
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			repository(t, root, map[string]string{"a.ts": "old", "gone.ts": "x", "gone-link.ts": "x", "AGENTS.md": "mine"})
+			write(t, map[string]string{other + "/private": "secret"})
+			plan := resolve(t, Config{Host: "fixture", MLSync: on, Projects: map[string]Project{root: {}}}, root, "true")
+			sent := map[string]string{}
+			for _, name := range []string{"a.ts", "gone.ts", "gone-link.ts", "AGENTS.md"} {
+				if sent["src/"+name], err = digest(filepath.Join(root, name), io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"gone.ts", "gone-link.ts"} {
+				if err := os.Remove(filepath.Join(root, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			linkTo(t, other, root+"/out")
+			id := filepath.Base(jobDir)
+			job := filepath.Join(fixture, "pc", workspace(id))
+			changes, err := json.Marshal(Changes{Changed: []string{"src/a.ts", "src/AGENTS.md", "src/gone.ts", "src/gone-link.ts", "src/link.ts", "src/out/x.ts", "src/../escaped.ts"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, map[string]string{job + "/changes": string(changes), job + "/src/a.ts": "new", job + "/src/AGENTS.md": "theirs", job + "/src/gone.ts": "theirs", job + "/src/out/x.ts": "x", job + "/escaped.ts": "x"})
+			linkTo(t, other+"/private", job+"/src/link.ts")
+			linkTo(t, other+"/private", job+"/src/gone-link.ts")
+			s := submission{ID: id, Home: jobDir, Plan: plan, Sent: sent}
+			if err := s.bringBack(t.Context()); err == nil {
+				t.Error("nobody is told that files are missing")
+			}
+			kept := root + "/.rlock-artifacts/" + id + "/returned/src"
+			for path, want := range map[string]string{
+				root + "/a.ts": "new", root + "/AGENTS.md": "mine", kept + "/AGENTS.md.held": "theirs", kept + "/gone.ts": "theirs", kept + "/out/x.ts": "x",
+				root + "/link.ts": "", kept + "/link.ts": "", kept + "/gone-link.ts": "", other + "/x.ts": "", filepath.Dir(root) + "/escaped.ts": "",
+			} {
+				if data, err := os.ReadFile(path); string(data) != want || err != nil && !os.IsNotExist(err) {
+					t.Errorf("%s = %q, err = %v, want %q", path, data, err, want)
+				}
+			}
+		})
+	}
+}
+
+func stub(t *testing.T, scripts map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestBringBackGoesOnWithoutAFile(t *testing.T) {
+	bin, err := filepath.Abs("testdata/mlsync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ rsync, want string }{
+		"a file is gone":  {rsync: `exec "$REAL" "$@"`, want: "new"},
+		"a file vanished": {rsync: `"$REAL" "$@"; exit 24`, want: "new"},
+		"it breaks off":   {rsync: `"$REAL" "$@"; exit 12`, want: "old"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture, root := linuxDir(t), linuxDir(t)
+			t.Setenv("FIXTURE", fixture)
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("REAL", bin+"/rsync")
+			stub(t, map[string]string{"rsync": tc.rsync})
+			repository(t, root, map[string]string{"a.ts": "old"})
+			plan := resolve(t, Config{Host: "fixture", Projects: map[string]Project{root: {}}}, root, "true")
+			shipped := t.TempDir()
+			write(t, map[string]string{shipped + "/src/a.ts": "old"})
+			id := filepath.Base(jobDir)
+			job := filepath.Join(fixture, "pc", workspace(id))
+			write(t, map[string]string{job + "/changes": `{"Changed":["src/a.ts","src/0-gone.ts"]}`, job + "/src/a.ts": "new"})
+			if err := plan.bringBack(t.Context(), id, jobDir, shipped); err == nil {
+				t.Error("nobody is told that a file is missing")
+			}
+			if data, err := os.ReadFile(root + "/a.ts"); err != nil || string(data) != tc.want {
+				t.Errorf("a.ts = %q, err = %v, want %q", data, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentFilesNeverWaitInTheCheckout(t *testing.T) {
+	bin, err := filepath.Abs("testdata/mlsync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, root := linuxDir(t), linuxDir(t)
+	t.Setenv("FIXTURE", fixture)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("REAL", bin+"/rsync")
+	t.Setenv("CHECKOUT", root)
+	stub(t, map[string]string{"rsync": `"$REAL" "$@"; find "$CHECKOUT" -name AGENTS.md >> "$FIXTURE/seen"`})
+	repository(t, root, map[string]string{"a.ts": "old"})
+	plan := resolve(t, Config{Host: "fixture", MLSync: true, Projects: map[string]Project{root: {}}}, root, "true")
+	id := filepath.Base(jobDir)
+	job := filepath.Join(fixture, "pc", workspace(id))
+	write(t, map[string]string{job + "/changes": `{"Changed":["src/b.ts","src/AGENTS.md","src/dir"]}`, job + "/src/b.ts": "b", job + "/src/AGENTS.md": "x", job + "/src/dir/AGENTS.md": "x"})
+	if err := plan.bringBack(t.Context(), id, jobDir, t.TempDir()); err == nil {
+		t.Error("a folder came back as a file")
+	}
+	if seen, err := os.ReadFile(fixture + "/seen"); err != nil || len(seen) > 0 {
+		t.Errorf("seen in the checkout: %s, err = %v", seen, err)
+	}
+	if data, err := os.ReadFile(root + "/b.ts"); err != nil || string(data) != "b" {
+		t.Errorf("b.ts = %q, %v", data, err)
+	}
+}
+
+func TestIgnoredFilesThatTheWorkerCannotTell(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip(err)
+	}
+	for name, tc := range map[string]struct{ git, tmp string }{
+		"the check fails":     {git: `case "$*" in *check-ignore*) exit 128;; esac; `},
+		"no repository":       {git: `case "$1" in init) exit 1;; esac; `},
+		"no temporary folder": {tmp: "/no/such/folder"},
+	} {
+		t.Run(name, func(t *testing.T) { ignoredFilesThatTheWorkerCannotTell(t, real, tc.git, tc.tmp) })
+	}
+}
+
+func ignoredFilesThatTheWorkerCannotTell(t *testing.T, real, broken, tmp string) {
+	root, job := linuxDir(t), t.TempDir()
+	repository(t, root, map[string]string{"a.ts": "old"})
+	plan := resolve(t, Config{Host: "pc", Projects: map[string]Project{root: {}}}, root, "true")
+	write(t, map[string]string{job + "/src/.gitignore": "*.log\n", job + "/src/x.log": "noise"})
+	c := Changes{Changed: []string{"src/.gitignore", "src/x.log"}}
+	stub(t, map[string]string{"git": broken + `exec ` + real + ` "$@"`})
+	before := os.Getenv("TMPDIR")
+	if tmp != "" {
+		t.Setenv("TMPDIR", tmp)
+	}
+	if err := c.dropIgnored(job, []string{sourceDir}, nil); err == nil {
+		t.Error("the worker says nothing")
+	}
+	t.Setenv("TMPDIR", before)
+	stub(t, map[string]string{"git": `exec ` + real + ` "$@"`})
+	if names, _, err := plan.returning(t.Context(), c); err == nil || len(names) != 0 {
+		t.Errorf("returning %q, err = %v", names, err)
+	}
+}
+
+func TestArtifactsOfAnotherJob(t *testing.T) {
+	root, id := t.TempDir(), filepath.Base(jobDir)
+	stub(t, map[string]string{
+		"ssh":   `echo '{"job_id":"../../escaped","artifacts":[{"path":"x","size_bytes":1}]}'`,
+		"rsync": `for to; do :; done; mkdir -p "$to"; echo x > "$to/x"`,
+	})
+	p := Plan{Host: "pc", Root: root}
+	if p.attachedArtifacts(t.Context(), id) {
+		t.Error("accepted the answer about another job")
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(root), "escaped*")); len(left) > 0 {
+		t.Errorf("wrote %v", left)
+	}
+}
+
+func TestArtifactNamesInAStatus(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	JobStatus{Artifacts: []JobArtifact{{Path: "a\x1b[2J.txt"}}}.Describe(&out)
+	if strings.Contains(out.String(), "\x1b") || !strings.Contains(out.String(), `"a\x1b[2J.txt"`) {
+		t.Errorf("status = %q", out.String())
+	}
+}
+
+func TestPythonFoldersInOtherLetters(t *testing.T) {
+	t.Parallel()
+	root := linuxDir(t)
+	repository(t, root, map[string]string{"a.py": "x"})
+	plan := resolve(t, Config{Host: "pc", MLSync: true, Projects: map[string]Project{root: {}}}, root, "true")
+	wanted, err := plan.wanted(t.Context(), []string{"src/b.py", "src/__PyCache__/a.pyc", "src/.Venv/bin/python", "src/.git-credential\u017f"})
+	if err != nil || len(wanted) != 1 {
+		t.Errorf("wanted = %v, err = %v, want only b.py", wanted, err)
+	}
+}
+
+func TestArtifactDir(t *testing.T) {
+	t.Parallel()
+	id := filepath.Base(jobDir)
+	for name, want := range map[string]bool{id: true, "": false, "..": false, "../x": false, id + "/x": false, strings.ToUpper(id): false} {
+		root := filepath.Join(t.TempDir(), "root")
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := artifactDir(root, name)
+		if (err == nil) != want || want && dir != filepath.Join(root, ".rlock-artifacts", id) {
+			t.Errorf("artifactDir(%q) = %q, %v", name, dir, err)
+		}
+	}
+}
+
+func TestBroadFoldersAreNotReturnedTo(t *testing.T) {
+	home := "/home/someone"
+	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", "/tmp/own")
+	for p, want := range map[string]bool{
+		"/": false, "/tmp": false, "/tmp/own": false, "/var": false, "/var/tmp": false, "/var/folders": false, "/var/folders/ab/cd": false, "/var/folders/ab/cd/T": false, "/home": false, home: false, "/Users": false, "/Users/Shared": false, "/srv": false, "/code": false,
+		"/tmp/logs": true, "/var/tmp/logs": true, "/var/folders/ab/cd/T/logs": true, home + "/logs": true, home + "/.config/tool": false,
+	} {
+		b := &bundle{cfg: Config{Projects: map[string]Project{"/code/app": {}}}, shared: []string{p}}
+		plan := Plan{bundle: b}
+		names := []string{"root" + strings.TrimSuffix(p, "/") + "/x.txt"}
+		wanted, err := plan.wanted(t.Context(), names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to, ok := wanted[names[0]]
+		if got := ok && to.held == ""; got != want {
+			t.Errorf("below %s: returned = %v, want %v", p, got, want)
 		}
 	}
 }

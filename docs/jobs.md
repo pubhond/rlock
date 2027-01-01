@@ -16,7 +16,7 @@ rlock images -pc
 - **Files that Git ignores are not sent.** With any of these flags, rlock names the largest ones that stay behind.
 - **`-gpu`** takes a number or `all`. GPU jobs wait in a queue of their own, in order, and not for the lock. A card with more than 10% of its memory in use outside rlock keeps the job waiting, and `rlock job status` says so.
 - **`-cache-mounts`**, **`-shm-size`**, **`-engine`**, **`-env NAME=value`** and **`-tag`** set the rest. Values given with `-env` show up in the process list of this machine, so do not pass secrets that way.
-- **`rlock job collect`** copies the changed files and artifacts back, on the machine that sent the job. With `RLOCK_CLEANUP` set to `daily`, finished jobs are removed after 3 days, also when nobody collected them.
+- **`rlock job collect`** copies the [changed files](pc.md#files-and-environment) and artifacts back, on the machine that sent the job. If a changed file cannot be copied back, the rest still comes, the command fails, and `-clean` leaves the job where it is. With `RLOCK_CLEANUP` set to `daily`, finished jobs are removed after 3 days, also when nobody collected them.
 - **`rlock mcp`** offers the same to agents, as an MCP server on stdin and stdout.
 
 ## Waiting, changing and cancelling
