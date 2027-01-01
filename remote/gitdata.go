@@ -16,21 +16,30 @@ import (
 )
 
 const (
-	gitCache  = ".cache/rlock/git"
+	gitStores = ".cache/rlock/repos"
 	gitConfig = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\ttrustctime = false\n\tcheckStat = minimal\n"
 )
 
-var commitName = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+var (
+	commitName   = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+	storeObjects = regexp.MustCompile(`^[0-9a-f]{16}/objects$`)
+)
 
 func (b *bundle) shipGit(ctx context.Context, host, dst, job string) error {
-	if !b.git {
+	if !b.git || len(b.trees) == 0 {
 		return nil
 	}
-	args := append(strings.Fields(sshOptions), host, "git", "init", "--quiet", "--bare", gitCache)
+	repo, err := b.trees[0].run(ctx, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return fmt.Errorf("git history of %s: %w", b.trees[0].root, err)
+	}
+	sum := sha256.Sum256([]byte(repo))
+	store := fmt.Sprintf("%s/%x", gitStores, sum[:8])
+	args := append(strings.Fields(sshOptions), host, "git", "init", "--quiet", "--bare", store)
 	if out, err := exec.CommandContext(ctx, "ssh", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("git cache on %s: %w: %s", host, err, bytes.TrimSpace(out))
 	}
-	objects := path.Join(job, "..", "..", "git", "objects")
+	objects := path.Join(job, "..", "..", path.Base(gitStores), path.Base(store), "objects")
 	for _, t := range b.trees {
 		if err := t.shipGit(ctx, host, filepath.Join(dst, t.at), objects, b.text.String()); err != nil {
 			return fmt.Errorf("git history of %s: %w", t.root, err)
@@ -113,7 +122,7 @@ func (t tree) shipGit(ctx context.Context, host, at, objects, text string) error
 		}
 	}
 	space := fmt.Sprintf("refs/rlock/%x/", sha256.Sum256([]byte(t.root)))
-	push := []string{"-c", "push.followTags=false", "-c", "push.gpgSign=false", "-c", "push.recurseSubmodules=no", "push", "--quiet", "--no-verify", host + ":" + gitCache, "+" + head + ":" + space + "head", "+" + staged + ":" + space + "staged"}
+	push := []string{"-c", "push.followTags=false", "-c", "push.gpgSign=false", "-c", "push.recurseSubmodules=no", "push", "--quiet", "--no-verify", host + ":" + path.Dir(objects), "+" + head + ":" + space + "head", "+" + staged + ":" + space + "staged"}
 	for commit := range needed {
 		push = append(push, "+"+commit+":"+space+commit)
 	}
@@ -135,6 +144,14 @@ func (t tree) shipGit(ctx context.Context, host, at, objects, text string) error
 		}
 	}
 	return nil
+}
+
+func ownObjects(home, listed string) string {
+	rel, err := filepath.Rel(filepath.Join(home, gitStores), listed)
+	if err != nil || !storeObjects.MatchString(filepath.ToSlash(rel)) || !isDir(listed) {
+		return ""
+	}
+	return listed
 }
 
 func (t tree) run(ctx context.Context, env []string, in *bytes.Buffer, args ...string) (string, error) {

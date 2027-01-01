@@ -56,10 +56,8 @@ func (j Job) Container(id string, args []string) (ContainerRun, error) {
 			c.Same = append(c.Same, at)
 		}
 	}
-	if objects := filepath.Join(home, gitCache, "objects"); isDir(objects) {
-		if _, err := os.Stat(filepath.Join(c.Workspace, ".git", "objects", "info", "alternates")); err == nil {
-			c.History = objects
-		}
+	if listed, err := os.ReadFile(filepath.Join(c.Workspace, ".git", "objects", "info", "alternates")); err == nil {
+		c.History = ownObjects(home, strings.TrimSpace(string(listed)))
 	}
 	maps.Copy(c.Env, map[string]string{
 		"RLOCK_SOURCE": inWorkspace, "RLOCK_ARTIFACTS": inArtifacts, "RLOCK_BRANCH": j.Branch, "RLOCK_COMMIT": j.Commit,
