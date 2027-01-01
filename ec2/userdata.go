@@ -38,8 +38,8 @@ systemctl enable --now rlock-limit`
 )
 
 var (
-	publicKey = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
-	comments  = regexp.MustCompile(`(?m)^[ \t]*#([^!\n].*)?\n`)
+	publicKey   = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
+	commentLine = regexp.MustCompile(`(?m)^[ \t]*# .*\n`)
 )
 
 type BootOptions struct {
@@ -61,7 +61,7 @@ func UserData(o BootOptions) ([]byte, error) {
 	script := ec2scripts.Bootstrap
 	for _, part := range []struct{ name, value string }{
 		{"WATCH", ec2scripts.Watch},
-		{"WORKER", comments.ReplaceAllString(ec2scripts.Worker, "")},
+		{"WORKER", ec2scripts.Worker},
 		{"TOOLS", ec2scripts.Tools},
 		{"BROWSERS", provisioning.Browsers},
 		{"KEY", key},
@@ -77,7 +77,7 @@ func UserData(o BootOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := w.Write([]byte(script)); err != nil {
+	if _, err := w.Write([]byte(commentLine.ReplaceAllString(script, ""))); err != nil {
 		return nil, err
 	}
 	if err := w.Close(); err != nil {

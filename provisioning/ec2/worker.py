@@ -304,7 +304,7 @@ def run(batch, job, part, slot, cpus):
             env = dict(
                 {**os.environ, **job.get("env", {})},
                 RLOCK_WORKER=POD or "ec2",
-                PATH=str(ROOT / "tools") + os.pathsep + os.environ["PATH"],
+                PATH=os.environ["PATH"] + os.pathsep + str(ROOT / "tools"),
                 RLOCK_PART=part,
                 TMPDIR=str(work / "tmp"),
                 RLOCK_OUTPUT=str(output / "files"),

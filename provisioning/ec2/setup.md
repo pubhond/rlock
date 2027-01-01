@@ -85,7 +85,7 @@ aws ec2 describe-volumes --volume-ids "$volume" --query 'Volumes[0].[Encrypted,S
 jq --arg volume "$volume" '.data_volume=$volume' "$d/settings.json" > "$d/spot.json"
 install -d -m 700 "$d/provisioning/ec2/gremlins"
 install -m 600 provisioning/ec2/gremlins/watch.py "$d/provisioning/ec2/gremlins/"
-install -m 600 provisioning/ec2/*.py provisioning/ec2/bootstrap.sh "$d/provisioning/ec2/"
+install -m 600 provisioning/ec2/*.py provisioning/ec2/*.sh "$d/provisioning/ec2/"
 install -m 600 provisioning/browsers.sh "$d/provisioning/"
 ```
 

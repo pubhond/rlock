@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/ec2"
+	ec2scripts "github.com/pubhond/rlock/provisioning/ec2"
 )
 
 func TestUserData(t *testing.T) {
@@ -56,22 +57,37 @@ func TestUserData(t *testing.T) {
 				t.Errorf("not filled in: %v", left)
 			}
 			timer := "left=$(( (1798750800 - $(date +%s)) / 60 ))\nexec shutdown -h \"+$(( left > 0 ? left : 0 ))\"\n"
-			for _, want := range []string{tc.want, "rlock-worker serve 24 2400\n", "restrict " + key + "'", timer, "systemctl enable --now rlock-limit\n", "copier==", "go/pkg/mod .docker-data .rlock-tools;", "PATH=/home/rlock/.rlock-tools/bin:"} {
+			for _, want := range []string{tc.want, "rlock-worker serve 24 2400\n", "restrict " + key + "'", timer, "systemctl enable --now rlock-limit\n", "copier-", "--exclude-newer", "--ignore-scripts", "go/pkg/mod .docker-data;", "\nbash /usr/local/lib/rlock-tools.sh ||", "Environment=PATH=/usr/local/bin:/usr/bin:/bin:$(pg_config --bindir):/home/rlock/go/bin\n"} {
 				if !strings.Contains(script, want) {
 					t.Errorf("script lacks %q", want)
 				}
 			}
+			for _, gone := range []string{".rlock-tools", "latest-v", "SHASUMS", "mode=json"} {
+				if strings.Contains(script, gone) {
+					t.Errorf("script has %q", gone)
+				}
+			}
 			if strings.LastIndex(script, "shutdown -c") > strings.Index(script, timer) || strings.LastIndex(script, "shutdown -h") != strings.Index(script, timer)+strings.Index(timer, "shutdown -h") {
 				t.Error("the end of the worker is not its last timer")
-			}
-			if left := regexp.MustCompile(`(?m)^[ \t]*# .*`).FindString(script); left != "" {
-				t.Errorf("a comment takes up room: %q", left)
 			}
 			if !strings.HasPrefix(script, "#!/bin/bash\n") || !strings.Contains(script, "#!/usr/bin/python3\n") {
 				t.Error("a first line that names an interpreter is gone")
 			}
 			if strings.Contains(script, "fstrim") {
 				t.Error("disks made by run-instances cannot be trimmed")
+			}
+			if left := regexp.MustCompile(`(?m)^[ \t]*# .*`).FindAllString(script, -1); left != nil {
+				t.Errorf("%d comment lines take room", len(left))
+			}
+			_, worker, _ := strings.Cut(script, "cat >/usr/local/bin/rlock-worker <<'EOF'\n")
+			worker, _, _ = strings.Cut(worker, "\nEOF\n")
+			same := exec.CommandContext(t.Context(), "python3", "-I", "-c", "import ast,sys\nsent,kept=sys.stdin.read().split(chr(0))\nassert ast.dump(ast.parse(sent))==ast.dump(ast.parse(kept))")
+			same.Stdin = strings.NewReader(worker + "\x00" + ec2scripts.Worker)
+			if out, err := same.CombinedOutput(); err != nil {
+				t.Errorf("the worker changed on its way: %v: %s", err, out)
+			}
+			if kept := regexp.MustCompile(`(?m)^tar -x[a-np-zJ]*f .* -C /.*`).FindAllString(script, -1); kept != nil {
+				t.Errorf("the owner in the archive can be the account of the jobs: %q", kept)
 			}
 			cmd := exec.CommandContext(t.Context(), "bash", "-n")
 			cmd.Stdin = strings.NewReader(script)
