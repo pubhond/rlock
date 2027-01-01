@@ -29,6 +29,7 @@ type JobStatus struct {
 	Part     string    `json:"part"`
 	Project  string    `json:"project"`
 	Worktree string    `json:"worktree,omitempty"`
+	Name     string    `json:"name,omitempty"`
 	Command  string    `json:"command"`
 	Resource string    `json:"resource"`
 	Cwd      string    `json:"cwd"`
@@ -136,7 +137,7 @@ for batch in sorted((Path.home()/"queue/jobs").iterdir()):
                         chunks+=1
                     elif len(record.stem)==64:
                         saved+=1
-            jobs.append(dict(saved=saved,chunks=chunks,batch=batch.name,part=part,project=job["project"],worktree=job.get("worktree",""),
+            jobs.append(dict(saved=saved,chunks=chunks,batch=batch.name,part=part,project=job["project"],worktree=job.get("worktree",""),name=job.get("name",""),
                 command=shlex.join(job["args"]),resource=job.get("resource") or "heavy",
                 cwd=job["cwd"],queued=job["queued"],started=started,
                 seconds=done.get("seconds",0),code=done.get("code"),

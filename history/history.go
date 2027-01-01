@@ -36,6 +36,7 @@ type Run struct {
 	Resource     string    `json:"resource"`
 	Project      string    `json:"project"`
 	Worktree     string    `json:"worktree,omitempty"`
+	Name         string    `json:"name,omitempty"`
 	Cwd          string    `json:"cwd"`
 	Command      string    `json:"command"`
 	Script       string    `json:"script,omitempty"`

@@ -65,7 +65,7 @@ case "$*" in
  *) exit 1;;
 esac
 `,
-		"ssh": "#!/bin/sh\ncase \"$*\" in *'rlock-worker submit'*) cat >/dev/null;; esac\n",
+		"ssh": "#!/bin/sh\ncase \"$*\" in *'rlock-worker submit'*) cat >\"$MOCK_POOL/job\";; esac\n",
 		"rsync": `#!/bin/sh
 for arg; do from=$to; to=$arg; done
 cd "$from/src" && find . -type f > "$MOCK_POOL/sent"
@@ -122,6 +122,40 @@ cd "$from/src" && find . -type f > "$MOCK_POOL/sent"
 			slices.Sort(got)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("sent %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if err := os.Remove(filepath.Join(root, "remote.json")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ dir, want string }{
+		"plain":                 {dir: "load-test", want: "load-test"},
+		"random end":            {dir: "load-test.x7Yq2A", want: "load-test"},
+		"random end of letters": {dir: "load-test.xYqA", want: "load-test.xYqA"},
+		"a word at the end":     {dir: "load.integration", want: "load.integration"},
+		"no inputs":             {},
+	} {
+		t.Run("name, "+name, func(t *testing.T) {
+			var inputs string
+			if tc.dir != "" {
+				inputs = filepath.Join(t.TempDir(), tc.dir)
+				if err := os.Mkdir(inputs, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code, err := config.Run(t.Context(), repo, []string{"true"}, ec2.Options{Wait: time.Hour, Detach: true, Inputs: inputs}); code != 0 || err != nil {
+				t.Fatalf("Run() = %d, %v", code, err)
+			}
+			data, err := os.ReadFile(filepath.Join(root, "job"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var job struct{ Name string }
+			if err := json.Unmarshal(data, &job); err != nil {
+				t.Fatal(err)
+			}
+			if records := ec2.Records(filepath.Join(root, "config.json")); job.Name != tc.want || len(records) == 0 || records[0].Name != tc.want {
+				t.Errorf("name = %q, want %q; records = %+v", job.Name, tc.want, records)
 			}
 		})
 	}

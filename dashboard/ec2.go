@@ -50,7 +50,7 @@ func (s Server) recordJobs(c ec2.Config, jobs []ec2.JobStatus) error {
 			began = j.Ended
 		}
 		run := history.Run{
-			Host: "EC2", JobID: key, Project: j.Project, Worktree: j.Worktree, Resource: j.Resource,
+			Host: "EC2", JobID: key, Project: j.Project, Worktree: j.Worktree, Name: j.Name, Resource: j.Resource,
 			Command: j.Command, Cwd: j.Cwd, Start: start,
 			WaitMS: max(0, int64(math.Round(began*1000))-start.UnixMilli()),
 			RunMS:  int64(math.Round(j.Seconds * 1000)), ExitCode: *j.Code, Outcome: outcome,

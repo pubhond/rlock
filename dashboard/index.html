@@ -2288,7 +2288,7 @@
       const multiple = () => machines().length > 1;
       const machineStatus = (on) => on === "local" ? db.mac : on === "EC2" ? db.ec2 : db.pc;
       const workerLabel = (j) => j.worker ? "EC2 " + j.worker.toUpperCase() : "";
-      const jobLabel = (j) => [workerLabel(j), j.part && j.part !== "main" ? j.part : j.worktree].filter(Boolean).join(" · ");
+      const jobLabel = (j) => [workerLabel(j), j.part && j.part !== "main" ? j.part : j.worktree, j.name].filter(Boolean).join(" · ");
       const runID = (r) => (r.host === "EC2" && r.job_id) || r.start;
 
       function ingestEC2(data) {
@@ -2307,7 +2307,7 @@
               continue;
             }
             data.live.push({
-              key, project: item.project, part: item.part, worker: item.worker, saved: item.saved, chunks: item.chunks, progress: item.progress, phase: item.phase,
+              key, project: item.project, name: item.name, part: item.part, worker: item.worker, saved: item.saved, chunks: item.chunks, progress: item.progress, phase: item.phase,
               cwd: item.cwd, resource: item.resource, on: "EC2", id: item.batch,
               command: item.command, weight: item.cores, mem_bytes: item.memory_mb * 1024 * 1024,
               live: true, state: item.started ? "running" : "waiting",

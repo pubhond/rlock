@@ -60,6 +60,7 @@ type JobStatus struct {
 	Resource           string        `json:"resource,omitempty"`
 	Project            string        `json:"project,omitempty"`
 	Worktree           string        `json:"worktree,omitempty"`
+	Name               string        `json:"name,omitempty"`
 	Command            string        `json:"command,omitempty"`
 	Image              string        `json:"image,omitempty"`
 	Tags               []string      `json:"tags,omitempty"`
