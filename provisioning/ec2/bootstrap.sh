@@ -5,7 +5,7 @@ trap 'echo "RLOCK_FAILED line $LINENO" >/dev/console; shutdown -h +5' ERR
 echo "RLOCK_HOST $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >/dev/console
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq locales rsync gawk curl ca-certificates jq make gcc git postgresql postgresql-contrib
+apt-get install -y -qq locales rsync gawk curl ca-certificates jq make gcc git zip postgresql postgresql-contrib
 locale-gen en_US.UTF-8
 systemctl disable --now postgresql
 export PATH=/usr/local/bin:$PATH
