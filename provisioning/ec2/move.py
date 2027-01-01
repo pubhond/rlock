@@ -49,6 +49,7 @@ def matches(job, task):
     return (
         job["snapshot"] == task["snapshot"]
         and (job.get("movable") or task.get("legacy"))
+        and task.get("command") in (None, " ".join(job.get("args", [])))
         and not job.get("resource")
     )
 

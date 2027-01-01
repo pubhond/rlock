@@ -773,7 +773,7 @@ func TestTidyInAnotherAccount(t *testing.T) {
 }
 
 func TestTidyTellsAboutAnOverdueWorker(t *testing.T) {
-	w := newRunning(t, map[string]any{"unreachable": true})
+	w := newRunning(t, map[string]any{"fail": map[string]string{"describe-instances": "UnauthorizedOperation"}})
 	w.now = w.now.Add(5*time.Hour + 50*time.Minute)
 	for _, want := range []int{0, 1, 1} {
 		if err := w.manager.Tidy(t.Context()); err == nil {

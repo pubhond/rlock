@@ -21,6 +21,7 @@ const (
 	noNewJobs     = 30 * time.Minute
 	lastCall      = 15 * time.Minute
 	cancelLimit   = 2 * time.Minute
+	collectLimit  = 10 * time.Minute
 	cleanLimit    = 20 * time.Minute
 	snapshotLimit = 30 * time.Minute
 	longestSeal   = 30
@@ -67,7 +68,7 @@ func (m Manager) Down(ctx context.Context, force bool) error {
 		return m.abandon(ctx, c, s, "")
 	}
 	m.followAddress(ctx, c, s)
-	err = m.retire(ctx, c, s, force)
+	err = m.retire(ctx, c, s, force, force)
 	var no refusal
 	switch {
 	case errors.Is(err, errPending):
@@ -75,9 +76,6 @@ func (m Manager) Down(ctx context.Context, force bool) error {
 		return nil
 	case errors.As(err, &no):
 		return fmt.Errorf("%w. Wait for that, or cancel it with rlock ec2 down -force", err)
-	case force && errors.Is(err, errNoAnswer):
-		s.Problem = errNoAnswer.Error()
-		return m.finish(ctx, c, s)
 	case errors.Is(err, errNoAnswer):
 		return fmt.Errorf("%w. To delete it without its results: rlock ec2 down -force", err)
 	}
@@ -162,7 +160,7 @@ func (m Manager) tidy(ctx context.Context, c Config, s *state) error {
 	case phaseLaunch:
 		return m.abandon(ctx, c, s, "Starting an EC2 worker was interrupted. What was made has been deleted.")
 	case phaseSealed:
-		return m.retire(ctx, c, s, false)
+		return m.retire(ctx, c, s, false, false)
 	}
 	if out && s.Phase == phaseLeaving {
 		return nil
@@ -173,7 +171,7 @@ func (m Manager) tidy(ctx context.Context, c Config, s *state) error {
 			return err
 		}
 		if vm.isGone() {
-			return m.retire(ctx, c, s, false)
+			return m.retire(ctx, c, s, false, false)
 		}
 		s.Host = cmp.Or(vm.PublicIpAddress, s.Host)
 		m.followAddress(ctx, c, s)
@@ -182,7 +180,9 @@ func (m Manager) tidy(ctx context.Context, c Config, s *state) error {
 	left := s.Until.Sub(m.Now())
 	force := left <= lastCall
 	if s.Phase == phaseReady && !force {
-		empty, idle, err := conn.idleness(ctx)
+		limited, cancel := context.WithTimeout(ctx, min(answerLimit, m.patience()))
+		defer cancel()
+		empty, idle, err := conn.idleness(limited)
 		if err != nil {
 			return err
 		}
@@ -193,8 +193,11 @@ func (m Manager) tidy(ctx context.Context, c Config, s *state) error {
 	var err error
 	if out {
 		err = m.dismiss(ctx, c, s, conn, force, signInText(login, c))
+		if err != nil && ctx.Err() == nil && m.Now().After(s.Until) {
+			return m.tell(s, "overdue", "The EC2 worker is past its time limit and does not confirm that it stops. Sign in to AWS, so that rlock can delete it: "+signIn(login, c.Profile))
+		}
 	} else {
-		err = m.retire(ctx, c, s, force)
+		err = m.retire(ctx, c, s, force, false)
 	}
 	var no refusal
 	if errors.As(err, &no) {
@@ -227,10 +230,12 @@ func (m Manager) moveAddress(ctx context.Context, c Config, s *state) error {
 }
 
 func (m Manager) dismiss(ctx context.Context, c Config, s *state, conn connection, force bool, notice string) error {
-	if err := m.empty(ctx, c, s, conn, force); err != nil {
+	if err := m.empty(ctx, c, s, conn, force, false); err != nil {
 		return err
 	}
-	if _, err := conn.ask(ctx, "poweroff"); err != nil {
+	limited, cancel := context.WithTimeout(ctx, min(answerLimit, m.patience()))
+	defer cancel()
+	if _, err := conn.ask(limited, "poweroff"); err != nil {
 		return fmt.Errorf("%w: %w", errNoAnswer, err)
 	}
 	s.Phase, s.Problem = phaseLeaving, "you were signed out of AWS"
@@ -266,7 +271,9 @@ func (s *Status) adhocEnd() {
 	s.IdleSeconds = limit
 }
 
-func (m Manager) retire(ctx context.Context, c Config, s *state, force bool) error {
+func (m Manager) patience() time.Duration { return cmp.Or(m.Patience, collectLimit) }
+
+func (m Manager) retire(ctx context.Context, c Config, s *state, force, discard bool) error {
 	if s.Phase != phaseSealed {
 		vm, err := c.instance(ctx)
 		if err != nil {
@@ -283,11 +290,18 @@ func (m Manager) retire(ctx context.Context, c Config, s *state, force bool) err
 		}
 		s.Volume = cmp.Or(s.Volume, vm.disk(blankDisk))
 		conn := c.reach(vm.PublicIpAddress)
-		if err := m.empty(ctx, c, s, conn, force); err != nil {
-			return err
+		err = m.empty(ctx, c, s, conn, force, discard)
+		if err == nil {
+			err = m.seal(ctx, c, s, conn)
 		}
-		if err := m.seal(ctx, c, s, conn); err != nil {
-			return err
+		if err != nil {
+			if ctx.Err() != nil || !discard && !m.Now().After(s.Until) {
+				return err
+			}
+			s.Problem = err.Error()
+			if errors.Is(err, errNoAnswer) {
+				s.Problem = errNoAnswer.Error()
+			}
 		}
 	}
 	if s.Snapshot != "" && s.Problem == "" {
@@ -298,14 +312,16 @@ func (m Manager) retire(ctx context.Context, c Config, s *state, force bool) err
 	return m.finish(ctx, c, s)
 }
 
-func (m Manager) empty(ctx context.Context, c Config, s *state, conn connection, force bool) error {
+func (m Manager) empty(ctx context.Context, c Config, s *state, conn connection, force, discard bool) error {
 	words := []string{"drain"}
-	if force {
+	if force || discard || m.Now().After(s.Until) {
 		words = append(words, "force")
 	}
 	var answer struct{ Batches, Cancelled []string }
+	limited, cancel := context.WithTimeout(ctx, m.patience())
+	defer cancel()
 	for deadline := time.Now().Add(cancelLimit); ; {
-		data, err := conn.ask(ctx, words...)
+		data, err := conn.ask(limited, words...)
 		var no refusal
 		if errors.As(err, &no) {
 			return err
@@ -337,11 +353,11 @@ func (m Manager) empty(ctx context.Context, c Config, s *state, conn connection,
 		if id == s.Test || slices.Contains(s.Cancelled, id) || !IsBatch(id) {
 			continue
 		}
-		if err := c.fetch(ctx, conn, id); err != nil {
+		if err := c.fetch(limited, conn, id); err != nil {
 			failed = errors.Join(failed, fmt.Errorf("the results of batch %s could not be collected: %w", id, err))
 		}
 	}
-	if failed != nil && !force {
+	if failed != nil && !discard && !m.Now().After(s.Until) && (!force || limited.Err() != nil) {
 		return failed
 	}
 	if failed != nil {

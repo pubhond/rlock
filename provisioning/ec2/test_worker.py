@@ -75,6 +75,24 @@ class WorkerTest(unittest.TestCase):
                 json.loads((batch / "results/done.json").read_text()), {"code": 7}
             )
 
+    def test_forwarded_values_leave_with_the_batch(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(worker, "JOBS", Path(tmp)),
+        ):
+            batch = Path(tmp) / "job"
+            (batch / "results/a").mkdir(parents=True)
+            job = {"parts": ["a", "b"], "args": ["true"], "env": {"TOKEN": "x"}}
+            worker.write(batch / "job.json", job)
+            worker.write(batch / "results/a/result.json", {"code": 0})
+            self.assertEqual([j["env"] for _, j, _ in worker.pending()], [job["env"]])
+            self.assertEqual(json.loads((batch / "job.json").read_text()), job)
+            (batch / "results/b").mkdir()
+            worker.write(batch / "results/b/result.json", {"code": 0})
+            self.assertEqual(list(worker.pending()), [])
+            del job["env"]
+            self.assertEqual(json.loads((batch / "job.json").read_text()), job)
+
     def test_idle_stop_respects_active_transfer(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -526,6 +544,20 @@ class CarriedTest(unittest.TestCase):
             [str(home / "src"), "outside", "-trimpath", str(home / "src")],
         )
         self.assertFalse(home.exists())
+
+    def test_only_a_command_that_started_has_taken_time(self):
+        for name, args, code, started in [
+            ("passes", ["true"], 0, True),
+            ("ends like a busy worker", ["sh", "-c", "exit 75"], 75, True),
+            ("ends like a broken worker", ["sh", "-c", "exit 125"], 125, True),
+            ("spoils the way back", ["sh", "-c", "echo x >f; chmod 0 f"], 125, True),
+            ("is not there", ["no-such-program"], 125, False),
+        ]:
+            with self.subTest(name):
+                output, got = self.run_job("", {}, args=args)
+                result = json.loads((output / "result.json").read_text())
+                self.assertEqual((got, result["seconds"] > 0), (code, started))
+                worker.shutil.rmtree(worker.JOBS / ("a" * 24))
 
     def test_a_carried_job_returns_what_it_changed(self):
         output, code = self.run_job(

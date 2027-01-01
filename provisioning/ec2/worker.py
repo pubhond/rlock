@@ -279,7 +279,7 @@ def run(batch, job, part, slot, cpus):
     work = WORK / (f"job-{batch.name}" if carried else f"slot-{slot}")
     pg = work / "pg"
     start = time.time()
-    code = 125
+    code, ran = 125, False
     with (output / "run.log").open("ab", buffering=0) as log:
         try:
             set_aside(work)
@@ -368,6 +368,7 @@ def run(batch, job, part, slot, cpus):
                             stdout=stream,
                             stderr=stream,
                         )
+                        ran = True
                 if code < 0:
                     code = 128 - code
                 if (code or carried) and stop.exists():
@@ -397,7 +398,8 @@ def run(batch, job, part, slot, cpus):
                 with contextlib.suppress(OSError):
                     log.write(b"[rlock] the disk of this worker was full\n")
             write_when_possible(
-                output / "result.json", {"code": code, "seconds": time.time() - start}
+                output / "result.json",
+                {"code": code, "seconds": ran * (time.time() - start)},
             )
             shutil.rmtree(work, ignore_errors=True)
 
@@ -433,6 +435,8 @@ def pending(active=()):
             else:
                 yield batch, job, part
         if len(codes) == len(job["parts"]):
+            if job.pop("env", 0):
+                write(batch / "job.json", job)
             write(batch / "results/done.json", {"code": next(filter(bool, codes), 0)})
             snapshot = job.get("snapshot", "")
             if ID.fullmatch(snapshot) and (batch / "src").exists():

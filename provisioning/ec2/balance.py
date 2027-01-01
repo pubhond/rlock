@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -62,6 +63,20 @@ def finish(peers, journal):
     print(task["key"], task["src"], "->", task["dst"], len(task["parts"]), flush=True)
 
 
+def submitted(records, key, job):
+    try:
+        record = read(records / (key + ".json"))
+    except FileNotFoundError:
+        return None
+    if (
+        job["snapshot"] != hashlib.sha256(record["root"].encode()).hexdigest()[:24]
+        or " ".join(job["args"]) != record["command"]
+        or not set(job["parts"]) <= set(record["parts"])
+    ):
+        return None
+    return record
+
+
 def plan(states, peers, settings, routes):
     for dst, target in sorted(states.items(), key=lambda item: item[1]["queued"]):
         for src, source in sorted(states.items(), key=lambda item: -item[1]["queued"]):
@@ -76,6 +91,9 @@ def plan(states, peers, settings, routes):
                     continue
                 legacy = key in settings.get("legacy", [])
                 if not (job.get("movable") or legacy) or job.get("resource"):
+                    continue
+                record = submitted(routes.parent.parent / "batches", key, job)
+                if not (record or legacy):
                     continue
                 if any(
                     job["snapshot"] not in (peers[n]["projects"] or [])
@@ -116,6 +134,7 @@ def plan(states, peers, settings, routes):
                     "parts": parts,
                     "snapshot": job["snapshot"],
                     "legacy": legacy,
+                    "command": record and record["command"],
                     "route": route,
                 }
     return None
