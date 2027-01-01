@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 const (

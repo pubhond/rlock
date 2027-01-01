@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 func TestReconnectAwait(t *testing.T) {

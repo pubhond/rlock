@@ -3,7 +3,7 @@ package match_test
 import (
 	"testing"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestKind(t *testing.T) {

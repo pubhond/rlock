@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/lock"
+	"github.com/pubhond/rlock/lock"
 )
 
 // waits puts a run in the queue and returns once it is there. The run ends as soon as it started.

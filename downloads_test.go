@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/download"
-	"rlock/lock"
+	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/lock"
 )
 
 func TestDownloadsTakeTurns(t *testing.T) {

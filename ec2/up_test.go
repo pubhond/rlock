@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/ec2"
+	"github.com/pubhond/rlock/ec2"
 )
 
 func startScript(t *testing.T, c cloud) string {

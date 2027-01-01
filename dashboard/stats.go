@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 const (

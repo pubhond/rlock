@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"rlock/dashboard"
-	"rlock/ec2"
-	"rlock/remote"
+	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/remote"
 )
 
 func TestPersonalConfiguration(t *testing.T) {

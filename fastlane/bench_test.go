@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"rlock/fastlane"
-	"rlock/history/historytest"
-	"rlock/match"
+	"github.com/pubhond/rlock/fastlane"
+	"github.com/pubhond/rlock/history/historytest"
+	"github.com/pubhond/rlock/match"
 )
 
 var isolated = []string{`(\S*/)?scripts/with-db\.sh`}

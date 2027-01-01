@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"rlock/history"
-	"rlock/lock"
-	"rlock/match"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
 )
 
 const (

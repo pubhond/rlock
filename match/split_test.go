@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestSegments(t *testing.T) {

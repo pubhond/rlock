@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 var errCapacity = errors.New("AWS has no capacity for this worker in its availability zone")

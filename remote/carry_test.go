@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 const workerHome = "/run/rlock-work/job-1"

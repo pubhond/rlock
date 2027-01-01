@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 func TestMemoryFits(t *testing.T) {

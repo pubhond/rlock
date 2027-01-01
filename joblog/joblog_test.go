@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/joblog"
+	"github.com/pubhond/rlock/joblog"
 )
 
 func create(t *testing.T, path string) *os.File {

@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"rlock/ec2"
-	"rlock/lock"
-	"rlock/match"
-	"rlock/service"
+	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/service"
 )
 
 const (

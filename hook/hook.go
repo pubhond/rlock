@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"rlock/lock"
-	"rlock/match"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
 )
 
 var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)

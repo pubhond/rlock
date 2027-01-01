@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/dashboard"
-	"rlock/history"
+	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/history"
 )
 
 const minute = int64(60_000)

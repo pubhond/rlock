@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"rlock/lock"
+	"github.com/pubhond/rlock/lock"
 )
 
 func worktree(name string) lock.Info {

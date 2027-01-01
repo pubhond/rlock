@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"rlock/history"
-	"rlock/lock"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/lock"
 )
 
 // The leading dot keeps this folder from ever being taken for a lock.

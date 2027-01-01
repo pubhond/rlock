@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/download"
+	"github.com/pubhond/rlock/download"
 )
 
 var body = func() []byte {

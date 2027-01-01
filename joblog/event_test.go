@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/joblog"
+	"github.com/pubhond/rlock/joblog"
 )
 
 func (s *scene) say(pid int, who, text string) {

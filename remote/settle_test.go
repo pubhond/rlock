@@ -3,7 +3,7 @@ package remote
 import (
 	"testing"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 func TestSettle(t *testing.T) {

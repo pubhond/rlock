@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/ec2"
+	"github.com/pubhond/rlock/ec2"
 )
 
 const testSettings = `{"profile":"test","account":"012345678901","region":"us-east-1","ami":"ami-0123456789abcdef0","vpc":"vpc-12345678","types":["c7i.8xlarge","c7a.8xlarge"],"slots":24,"projects":["/p"]}`

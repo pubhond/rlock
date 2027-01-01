@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	ec2scripts "rlock/provisioning/ec2"
+	ec2scripts "github.com/pubhond/rlock/provisioning/ec2"
 )
 
 var batchID = regexp.MustCompile(`^[0-9a-f]{24}$`)

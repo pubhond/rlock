@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 const (

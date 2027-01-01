@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"rlock/match"
-	"rlock/remote"
+	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/remote"
 )
 
 // setup is what of rlock this machine uses, so that help only names that.

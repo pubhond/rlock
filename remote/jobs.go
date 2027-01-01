@@ -19,7 +19,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 const (

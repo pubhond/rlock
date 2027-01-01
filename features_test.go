@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/download"
+	"github.com/pubhond/rlock/download"
 )
 
 func writeConfig(t *testing.T, home, name, content string) {

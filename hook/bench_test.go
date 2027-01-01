@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/hook"
+	"github.com/pubhond/rlock/hook"
 )
 
 func BenchmarkHandle(b *testing.B) {

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/ec2"
-	"rlock/remote"
+	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/remote"
 )
 
 type crossing struct {

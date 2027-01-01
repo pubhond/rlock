@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/joblog"
-	"rlock/lock"
+	"github.com/pubhond/rlock/joblog"
+	"github.com/pubhond/rlock/lock"
 )
 
 const (

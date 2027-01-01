@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 func TestResolve(t *testing.T) {

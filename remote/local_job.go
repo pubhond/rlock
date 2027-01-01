@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 // LocalHost marks a tracked job that runs on this machine rather than over SSH.

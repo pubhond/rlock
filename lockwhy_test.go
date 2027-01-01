@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"rlock/fastlane"
+	"github.com/pubhond/rlock/fastlane"
 )
 
 func TestLockWhy(t *testing.T) {

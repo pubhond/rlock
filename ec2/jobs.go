@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 type Options struct {

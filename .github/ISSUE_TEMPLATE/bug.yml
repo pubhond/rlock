@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: 'The commit that this prints: go version -m "$(command -v rlock)" | grep vcs.revision'
+      description: 'What this prints: go version -m "$(command -v rlock)" | grep -w mod'
     validations:
       required: true
   - type: input

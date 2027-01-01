@@ -11,10 +11,10 @@ import (
 	"runtime"
 	"time"
 
-	"rlock/draw"
-	"rlock/history"
-	"rlock/lock"
-	"rlock/match"
+	"github.com/pubhond/rlock/draw"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
 )
 
 func drawCmd(args []string) int {

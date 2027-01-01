@@ -18,10 +18,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"rlock/download"
-	"rlock/lock"
-	"rlock/match"
-	"rlock/remote"
+	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/remote"
 )
 
 const (

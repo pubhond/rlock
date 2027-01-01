@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"rlock/fastlane"
-	"rlock/history"
-	"rlock/match"
+	"github.com/pubhond/rlock/fastlane"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestRulesFor(t *testing.T) {

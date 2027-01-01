@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/ec2"
+	"github.com/pubhond/rlock/ec2"
 )
 
 func TestUserData(t *testing.T) {

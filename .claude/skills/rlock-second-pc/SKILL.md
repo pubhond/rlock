@@ -59,7 +59,7 @@ Tests that pass here and fail there need something that the PC lacks. Install th
 ## 5. Tell the user what changes
 
 - Commands of these projects now go to the PC first. They run here when it is off or busy, and `-target here` keeps one here.
-- Both computers need the same version of rlock, so update both.
+- Both computers need the same version of rlock, so update both: `go install github.com/pubhond/rlock@latest` here, and then put the program on the PC again as in [Prepare a Linux PC](../../../docs/pc.md#prepare-a-linux-pc) or [Worker updates](../../../provisioning/README.md#worker-updates).
 
 ## When it does not work
 
@@ -71,5 +71,5 @@ Tests that pass here and fail there need something that the PC lacks. Install th
 | `Permission denied` | The public key is not in `~/.ssh/authorized_keys` of that account, or its passphrase is not in the SSH agent |
 | `timed out`, `No route to host` | The PC is off, asleep, or has a new address. Commands run here meanwhile |
 | `rlock: No such file`, `rlock: command not found` | rlock is in the other place: see `user_binary` |
-| `is out of date` | Put the same version on both computers |
+| `is out of date` | Put the same version on both computers, as in step 5 |
 | `flock` or `rsync` not found | Install it on the PC |

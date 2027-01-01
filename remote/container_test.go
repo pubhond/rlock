@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 const containerJob = "0123456789abcdef0123456789abcdef"

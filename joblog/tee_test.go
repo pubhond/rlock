@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/joblog"
+	"github.com/pubhond/rlock/joblog"
 )
 
 var errStub = errors.New("stub")

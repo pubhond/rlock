@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/hook"
-	"rlock/lock"
+	"github.com/pubhond/rlock/hook"
+	"github.com/pubhond/rlock/lock"
 )
 
 func run(t *testing.T, h hook.Handler, payload string) string {

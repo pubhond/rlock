@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/mcp"
-	"rlock/remote"
+	"github.com/pubhond/rlock/mcp"
+	"github.com/pubhond/rlock/remote"
 )
 
 const (
