@@ -39,6 +39,7 @@ type Record struct {
 	Target   string    `json:"target"`
 	Project  string    `json:"project"`
 	Worktree string    `json:"worktree,omitempty"`
+	Name     string    `json:"name,omitempty"`
 	Root     string    `json:"root"`
 	Command  string    `json:"command"`
 	Parts    []string  `json:"parts"`

@@ -19,6 +19,8 @@ import (
 	"github.com/pubhond/rlock/remote"
 )
 
+var randomEnd = regexp.MustCompile(`\.[A-Za-z0-9]{6,12}$`)
+
 type Options struct {
 	Worker   string        `json:"-"`
 	Resource string        `json:"resource,omitempty"`
@@ -42,8 +44,24 @@ type Request struct {
 	Cwd      string   `json:"cwd"`
 	Project  string   `json:"project"`
 	Worktree string   `json:"worktree,omitempty"`
+	Name     string   `json:"name,omitempty"`
 
 	Env map[string]string `json:"env,omitempty"`
+}
+
+func nameOf(inputs string) string {
+	if inputs == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(inputs)
+	if err != nil {
+		return ""
+	}
+	name := filepath.Base(dir)
+	if end := randomEnd.FindString(name); strings.ToLower(end) != end || strings.ContainsAny(end, "0123456789") {
+		name = strings.TrimSuffix(name, end)
+	}
+	return name
 }
 
 func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options) (int, error) {
@@ -72,7 +90,7 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 		parts = "main"
 	}
 	snapshot := fmt.Sprintf("%x", sha256.Sum256([]byte(root)))[:24]
-	job := Request{Snapshot: snapshot, Options: opt, Args: args, Parts: strings.Split(parts, ","), Wait: opt.Wait.Seconds(), Cwd: rel, Project: cmp.Or(opt.Project, filepath.Base(root)), Worktree: opt.Worktree}
+	job := Request{Snapshot: snapshot, Options: opt, Args: args, Parts: strings.Split(parts, ","), Wait: opt.Wait.Seconds(), Cwd: rel, Project: cmp.Or(opt.Project, filepath.Base(root)), Worktree: opt.Worktree, Name: nameOf(inputs)}
 	valid := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 	for i, part := range job.Parts {
 		if !valid.MatchString(part) || slices.Contains(job.Parts[:i], part) {
@@ -147,7 +165,7 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 			fmt.Fprintln(os.Stderr, "[rlock] could not remove old EC2 results:", err)
 		}
 	}
-	record := Record{ID: key, Target: c.Name(), Project: job.Project, Worktree: job.Worktree, Root: root, Command: strings.Join(args, " "), Parts: job.Parts, Queued: time.Now().UTC(), WaitSec: job.Wait, Again: again(c.Name(), cwd, args, opt)}
+	record := Record{ID: key, Target: c.Name(), Project: job.Project, Worktree: job.Worktree, Name: job.Name, Root: root, Command: strings.Join(args, " "), Parts: job.Parts, Queued: time.Now().UTC(), WaitSec: job.Wait, Again: again(c.Name(), cwd, args, opt)}
 	if c.pod == nil {
 		record.Results = filepath.Join(ResultsDir(), key)
 	}

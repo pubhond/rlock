@@ -209,7 +209,7 @@ func usageErr(format string, a ...any) error {
 }
 
 func batchFrom(r ec2.Record) remote.JobStatus {
-	return remote.JobStatus{JobID: r.ID, Host: r.Target, Status: stateUnknown, Detached: true, Project: r.Project, Worktree: r.Worktree, Command: r.Command, QueuedAt: r.Queued, WaitLimitSec: r.WaitSec}
+	return remote.JobStatus{JobID: r.ID, Host: r.Target, Status: stateUnknown, Detached: true, Project: r.Project, Worktree: r.Worktree, Name: r.Name, Command: r.Command, QueuedAt: r.Queued, WaitLimitSec: r.WaitSec}
 }
 
 // batchStatus asks the workers only about batches whose results are not here yet.

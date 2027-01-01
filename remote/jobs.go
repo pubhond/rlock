@@ -436,6 +436,9 @@ func (c *jobCommand) list(args []string) error {
 		fmt.Fprintln(tw, "JOB\tSTATUS\tQUEUED\tRAN\tPROJECT\tCOMMAND")
 		for _, s := range jobs {
 			command := []rune(strings.Join(strings.Fields(s.Command), " "))
+			if s.Name != "" {
+				command = append([]rune(s.Name+": "), command...)
+			}
 			if len(command) > 60 {
 				command = append(command[:60], '…')
 			}
