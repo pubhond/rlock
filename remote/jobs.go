@@ -255,7 +255,7 @@ func (s JobStatus) describe(w io.Writer) {
 		line("log", strconv.FormatInt(s.LogBytes, 10)+" bytes")
 	}
 	for _, a := range s.Artifacts {
-		line("artifact", a.Path+" ("+size(a.SizeBytes)+")")
+		line("artifact", printable(a.Path)+" ("+size(a.SizeBytes)+")")
 	}
 	if s.ArtifactsTruncated {
 		line("artifact", "and more")
@@ -538,41 +538,41 @@ func (s submission) bringBack(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var kept []string
-	for name := range p.wanted(ctx, deleted) {
-		if _, _, ok := p.bundle.owner(name); ok {
-			kept = append(kept, name)
-		}
-	}
-	slices.Sort(kept)
-	if err := p.keepApart(ctx, s.ID, kept); err != nil {
-		return err
-	}
-	return p.without(kept).bringBack(ctx, s.ID, s.Home, shipped)
+	gone, incomplete := p.wanted(ctx, deleted)
+	maps.DeleteFunc(gone, func(_ string, to target) bool { return to.outside })
+	kept := slices.Sorted(maps.Keys(gone))
+	return errors.Join(incomplete, p.keepApart(ctx, s.ID, kept, gone), p.without(kept).bringBack(ctx, s.ID, s.Home, shipped))
 }
 
 // keepApart saves the job's version of files that were deleted here meanwhile.
-func (p Plan) keepApart(ctx context.Context, id string, names []string) error {
+func (p Plan) keepApart(ctx context.Context, id string, names []string, gone map[string]target) error {
 	if len(names) == 0 {
 		return nil
 	}
-	dir, err := artifactDir(p.Root, id)
+	files, done, err := p.pull(ctx, id, names)
 	if err != nil {
 		return err
 	}
-	kept := filepath.Join(dir, "returned")
-	if err := os.MkdirAll(kept, 0700); err != nil {
+	defer done()
+	dir, err := p.keptDir(id)
+	if err != nil {
 		return err
 	}
-	pull := exec.CommandContext(ctx, "rsync", "-rltz", "--files-from=-", "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/", kept+"/")
-	pull.Stdin, pull.Stderr = strings.NewReader(strings.Join(names, "\n")+"\n"), os.Stderr
-	if err := pull.Run(); err != nil {
-		return fmt.Errorf("copy changed files: %w", err)
-	}
+	var failed error
 	for _, name := range names {
-		fmt.Fprintf(os.Stderr, "[rlock] left %s alone: deleted here while the job ran. The version from %s is in %s\n", p.local(name), p.Host, filepath.Join(kept, name))
+		here := printable(gone[name].path())
+		err := plainFile(files, name)
+		kept := ""
+		if err == nil {
+			kept, err = p.keep(filepath.Join(files, name), dir, name)
+		}
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("%s was deleted here while the job ran, and keeping the version from %s failed: %s", here, p.Host, printable(err.Error())))
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "[rlock] left %s alone: deleted here while the job ran. The version from %s is in %s\n", here, p.Host, printable(kept))
 	}
-	return nil
+	return failed
 }
 
 // pullArtifacts streams the files through rsync, so their size does not matter.

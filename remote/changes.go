@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,8 +29,9 @@ type stamp struct {
 }
 
 type Changes struct {
-	Changed []string
-	Deleted []string
+	Changed   []string
+	Deleted   []string
+	Unchecked []string `json:",omitempty"`
 }
 
 func manifest(job string) map[string]stamp {
@@ -102,13 +104,19 @@ func (c *Changes) dropIgnored(job string, trees []string, before map[string]stam
 		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
 	}
 	drop := map[string]bool{}
+	var failed error
 	for _, t := range b.trees {
-		for rel := range t.ignored(context.Background(), created[t.at], "GIT_DIR="+filepath.Join(scratch, ".git"), "GIT_WORK_TREE="+t.root) {
+		ignored, err := t.ignored(context.Background(), created[t.at], "GIT_DIR="+filepath.Join(scratch, ".git"), "GIT_WORK_TREE="+t.root)
+		if err != nil {
+			c.Unchecked = append(c.Unchecked, t.at)
+			failed = errors.Join(failed, err)
+		}
+		for rel := range ignored {
 			drop[t.at+"/"+rel] = true
 		}
 	}
 	c.Changed = slices.DeleteFunc(c.Changed, func(name string) bool { return drop[name] })
-	return nil
+	return failed
 }
 
 func (p Plan) bringBack(ctx context.Context, id, job, shipped string) error {
@@ -120,77 +128,87 @@ func (p Plan) bringBack(ctx context.Context, id, job, shipped string) error {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return err
 	}
-	names, wanted, err := p.returning(ctx, c)
-	if err != nil || len(names) == 0 {
-		return err
+	names, wanted, incomplete := p.returning(ctx, c)
+	if len(names) == 0 {
+		return incomplete
 	}
+	files, done, err := p.pull(ctx, id, names)
+	if err != nil {
+		return errors.Join(incomplete, err)
+	}
+	defer done()
+	return errors.Join(incomplete, p.putBack(names, wanted, files, shipped, job, func() (string, error) { return p.keptDir(id) }))
+}
+
+func (p Plan) keptDir(id string) (string, error) {
+	dir, err := artifactDir(p.Root, id)
+	return filepath.Join(dir, "returned"), err
+}
+
+func (p Plan) pull(ctx context.Context, id string, names []string) (files string, done func(), err error) {
 	staging, err := p.returnDir(id)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	defer os.RemoveAll(staging)
+	defer func() {
+		if err != nil {
+			os.RemoveAll(staging)
+		}
+	}()
 	list := filepath.Join(staging, "list")
 	if err := os.WriteFile(list, []byte(strings.Join(names, "\n")+"\n"), 0600); err != nil {
-		return err
+		return "", nil, err
 	}
-	files := filepath.Join(staging, "files")
+	files = filepath.Join(staging, "files")
 	if err := os.Mkdir(files, 0700); err != nil {
-		return err
+		return "", nil, err
 	}
-	pull := exec.CommandContext(ctx, "rsync", "-rltz", "--files-from="+list, "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/", files+"/")
+	pull := exec.CommandContext(ctx, "rsync", "-rtz", "--files-from="+list, "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/", files+"/")
 	pull.Stderr = os.Stderr
 	if err := pull.Run(); err != nil {
-		return fmt.Errorf("copy changed files: %w", err)
+		return "", nil, fmt.Errorf("copy changed files: %w", err)
 	}
-	return p.putBack(names, wanted, files, shipped, job, func() (string, error) {
-		dir, err := artifactDir(p.Root, id)
-		return filepath.Join(dir, "returned"), err
-	})
+	return files, func() { os.RemoveAll(staging) }, nil
 }
 
-func (p Plan) returning(ctx context.Context, c Changes) ([]string, map[string]string, error) {
-	for name := range p.wanted(ctx, c.Deleted) {
-		fmt.Fprintln(os.Stderr, "[rlock] the job deleted a file, kept here:", p.local(name))
+func (p Plan) returning(ctx context.Context, c Changes) ([]string, map[string]target, error) {
+	deleted, _ := p.wanted(ctx, c.Deleted)
+	for _, name := range slices.Sorted(maps.Keys(deleted)) {
+		fmt.Fprintln(os.Stderr, "[rlock] the job deleted a file, kept here:", printable(deleted[name].path()))
 	}
-	wanted := p.wanted(ctx, c.Changed)
+	var failed error
+	changed := c.Changed
+	for _, t := range p.bundle.trees {
+		if slices.Contains(c.Unchecked, t.at) {
+			failed = errors.Join(failed, notChecked(t, errors.New("the check on "+p.Host+" failed")))
+			changed = slices.DeleteFunc(slices.Clone(changed), func(name string) bool {
+				o, _, ok := p.bundle.owner(name)
+				return ok && o.at == t.at
+			})
+		}
+	}
+	wanted, err := p.wanted(ctx, changed)
+	failed = errors.Join(failed, err)
 	if len(wanted) > maxReturned {
-		return nil, nil, fmt.Errorf("the job changed %d files, too many to copy back", len(wanted))
+		return nil, nil, errors.Join(failed, fmt.Errorf("the job changed %d files, too many to copy back", len(wanted)))
 	}
-	return slices.Sorted(maps.Keys(wanted)), wanted, nil
+	return slices.Sorted(maps.Keys(wanted)), wanted, failed
 }
 
-func (p Plan) putBack(names []string, wanted map[string]string, files, shipped, job string, keep func() (string, error)) error {
-	updated := 0
-	for _, name := range names {
-		changed, err := p.replace(filepath.Join(files, name), filepath.Join(shipped, name), wanted[name], job)
-		if err != nil {
-			dir, e := keep()
-			if e != nil {
-				return errors.Join(err, e)
-			}
-			kept := filepath.Join(dir, name)
-			if e := errors.Join(os.MkdirAll(filepath.Dir(kept), 0700), p.keep(filepath.Join(files, name), kept)); e != nil {
-				return errors.Join(err, e)
-			}
-			fmt.Fprintf(os.Stderr, "[rlock] left %s alone: %v. The version from %s is in %s\n", wanted[name], err, p.Host, kept)
-			continue
-		}
-		if changed {
-			updated++
-		}
-	}
-	if updated > 0 {
-		fmt.Fprintf(os.Stderr, "[rlock] copied %d changed file(s) back from %s\n", updated, p.Host)
-	}
-	return nil
+func notChecked(t tree, err error) error {
+	return fmt.Errorf("no files of %s were copied back, because Git could not tell which ones it ignores: %w", t.root, err)
 }
 
-func (p Plan) wanted(ctx context.Context, names []string) map[string]string {
-	wanted := map[string]string{}
+func wellFormed(name string) bool {
+	return name == path.Clean(name) && filepath.IsLocal(name) && !strings.ContainsAny(name, "\x00\n\r")
+}
+
+func (p Plan) wanted(ctx context.Context, names []string) (map[string]target, error) {
+	wanted := map[string]target{}
 	perTree := map[string][]string{}
 	environments := p.bundle.createdEnvironments(names)
 	for _, name := range names {
-		if strings.ContainsAny(name, "\n\r") || !filepath.IsLocal(name) {
+		if !wellFormed(name) {
 			continue
 		}
 		if slices.ContainsFunc(environments, func(dir string) bool { return within(name, dir) }) {
@@ -198,26 +216,40 @@ func (p Plan) wanted(ctx context.Context, names []string) map[string]string {
 		}
 		t, rel, inside := p.bundle.owner(name)
 		if !inside {
-			if dst := p.local(name); p.bundle.returns(dst) && !(p.bundle.extras[dst] != nil && isScript(dst)) {
-				wanted[name] = dst
+			if to, ok := p.bundle.outside(name); ok {
+				wanted[name] = to
 			}
 			continue
 		}
-		if excluded(rel, t.project.Exclude) || p.bundle.skips(t.project, rel) || t.at == sourceDir && slices.ContainsFunc(p.Project.Artifacts, func(a string) bool { return rel == a || strings.HasPrefix(rel, a+"/") }) {
+		to := target{root: t.root, rel: rel}
+		if p.bundle.stays(t.project, rel) || p.bundle.elsewhere(to.path(), t) || slices.Contains(t.project.Exclude, rel) || t.at == sourceDir && covers(p.Project.Artifacts, rel) {
+			continue
+		}
+		if instructs(rel) {
+			to.held = "rlock does not change files that tell an agent or an editor what to do"
+		} else if covers(t.project.Exclude, rel) {
+			continue
+		}
+		wanted[name] = to
+		if at, err := openFolder(t.root, path.Dir(rel), false); err == nil {
+			at.Close()
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		perTree[t.root] = append(perTree[t.root], name)
 	}
+	var failed error
 	for _, t := range p.bundle.trees {
-		list := perTree[t.root]
-		ignored := t.ignored(ctx, list)
-		for _, name := range list {
-			if rel := strings.TrimPrefix(name, t.at+"/"); !ignored[rel] {
-				wanted[name] = filepath.Join(t.root, rel)
-			}
+		ignored, err := t.ignored(ctx, perTree[t.root])
+		if err != nil {
+			failed = errors.Join(failed, notChecked(t, err))
+			maps.DeleteFunc(wanted, func(_ string, to target) bool { return !to.outside && to.root == t.root })
+		}
+		for rel := range ignored {
+			delete(wanted, t.at+"/"+rel)
 		}
 	}
-	return wanted
+	return wanted, failed
 }
 
 func (p Plan) local(name string) string {
@@ -225,53 +257,6 @@ func (p Plan) local(name string) string {
 		return filepath.Join(t.root, rel)
 	}
 	return "/" + strings.TrimPrefix(name, outsideDir+"/")
-}
-
-func (p Plan) replace(from, shipped, dst, job string) (bool, error) {
-	if p.bundle.cfg.MLSync {
-		return p.replaceStreamed(from, shipped, dst, job)
-	}
-	data, err := os.ReadFile(from)
-	if err != nil {
-		return false, err
-	}
-	if !slices.Contains(data, 0) {
-		data = []byte(p.bundle.restore(string(data), job))
-	}
-	info, err := os.Stat(from)
-	if err != nil {
-		return false, err
-	}
-	mode := info.Mode().Perm() | 0600
-	if now, err := os.Lstat(dst); err == nil {
-		if !now.Mode().IsRegular() {
-			return false, errors.New("not a regular file here")
-		}
-		current, err := os.ReadFile(dst)
-		if err != nil {
-			return false, err
-		}
-		if bytes.Equal(current, data) {
-			return false, nil
-		}
-		sent, err := os.ReadFile(shipped)
-		if err != nil || !bytes.Equal(current, sent) {
-			return false, errors.New("changed here while the job ran")
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-		return false, err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".rlock-")
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Chmod(mode), tmp.Close()); err != nil {
-		return false, err
-	}
-	return true, os.Rename(tmp.Name(), dst)
 }
 
 func (b *bundle) owner(name string) (tree, string, bool) {
@@ -284,38 +269,81 @@ func (b *bundle) owner(name string) (tree, string, bool) {
 	return best, strings.TrimPrefix(name, best.at+"/"), best.root != ""
 }
 
-func (b *bundle) returns(dst string) bool {
-	if excluded(strings.TrimPrefix(dst, "/"), nil) || b.omits(dst) {
-		return false
-	}
-	if _, ok := b.extras[dst]; ok {
-		return true
-	}
-	return slices.ContainsFunc(b.shared, func(p string) bool {
-		if strings.HasPrefix(p, "/Users") && b.broad(p) {
-			return false
-		}
-		return dst == p || strings.HasPrefix(dst, p+"/")
-	})
+func covers(folders []string, name string) bool {
+	return slices.ContainsFunc(folders, func(dir string) bool { return within(folded(name), folded(dir)) })
 }
 
-func (t tree) ignored(ctx context.Context, names []string, env ...string) map[string]bool {
+func (b *bundle) stays(project Project, rel string) bool {
+	return excluded(folded(rel), nil) || b.skips(project, rel) || b.cfg.MLSync && builtByPython(folded(rel)) && !slices.Contains(project.Include, rel)
+}
+
+func (b *bundle) elsewhere(dst string, t tree) bool {
+	var best tree
+	for _, other := range b.trees {
+		if covers([]string{canonical(other.root)}, canonical(dst)) && len(other.root) > len(best.root) {
+			best = other
+		}
+	}
+	return best.root != t.root
+}
+
+func (b *bundle) outside(name string) (target, bool) {
+	rest, ok := strings.CutPrefix(name, outsideDir+"/")
+	dst := "/" + rest
+	if !ok || excluded(folded(rest), nil) || b.elsewhere(dst, tree{}) {
+		return target{}, false
+	}
+	root := ""
+	for _, p := range b.shared {
+		at := p
+		if dst == p {
+			at = path.Dir(p)
+		}
+		if within(dst, p) && !b.broad(p) && !sharedByAll.MatchString(p) && len(at) > len(root) {
+			root = at
+		}
+	}
+	if _, named := b.extras[dst]; named && root == "" {
+		root = path.Dir(dst)
+	}
+	if root == "" {
+		return target{}, false
+	}
+	to := target{root: root, rel: strings.TrimPrefix(strings.TrimPrefix(dst, root), "/"), outside: true}
+	switch {
+	case instructs(dst):
+		to.held = "rlock does not change files that tell an agent or an editor what to do"
+	case b.omits(dst):
+		return target{}, false
+	case hiddenAtHome(dst):
+		to.held = "rlock does not change hidden files in your home folder"
+	}
+	return to, true
+}
+
+func (t tree) ignored(ctx context.Context, names []string, env ...string) (map[string]bool, error) {
 	ignored := map[string]bool{}
 	if len(names) == 0 {
-		return ignored
+		return ignored, nil
 	}
 	var in bytes.Buffer
 	for _, name := range names {
-		in.WriteString(strings.TrimPrefix(name, t.at+"/") + "\x00")
+		in.WriteString("./" + strings.TrimPrefix(name, t.at+"/") + "\x00")
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", t.root, "check-ignore", "-z", "--stdin")
 	cmd.Env = append(cmd.Environ(), env...)
 	cmd.Stdin = &in
-	out, _ := cmd.Output()
+	out, err := cmd.Output()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		err = nil
+	}
+	if err != nil {
+		return nil, errors.New(printable(explained(err).Error()))
+	}
 	for raw := range bytes.SplitSeq(out, []byte{0}) {
 		if len(raw) > 0 {
-			ignored[string(raw)] = true
+			ignored[strings.TrimPrefix(string(raw), "./")] = true
 		}
 	}
-	return ignored
+	return ignored, nil
 }

@@ -1,9 +1,6 @@
 package remote
 
 import (
-	"bytes"
-	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -11,16 +8,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
-	"unicode/utf8"
 )
 
 // Everything in this file applies only when remote.json sets "ml_sync": true.
 
-const (
-	maxRewrite   = 10 << 20
-	compareChunk = 256 << 10
-)
+const maxRewrite = 10 << 20
 
 var (
 	anyPath    = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.$}/-])((?:/[A-Za-z0-9_.@+%,-]+)+/?)`)
@@ -146,12 +138,7 @@ func (b *bundle) private(p string) bool {
 	if !b.strict {
 		return false
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return true
-	}
-	rel, inHome := strings.CutPrefix(p, canonical(home)+"/")
-	return secret(p) || inHome && hidden("/"+rel)
+	return secret(p) || hiddenAtHome(p)
 }
 
 // omits does the same for a path outside the projects.
@@ -235,185 +222,4 @@ func (p Plan) returnDir(id string) (string, error) {
 	}
 	defer os.Remove(dir)
 	return os.MkdirTemp(filepath.Dir(dir), "incoming-")
-}
-
-func (p Plan) keep(from, to string) error {
-	if !p.bundle.cfg.MLSync {
-		return copyFile(from, to)
-	}
-	info, err := os.Lstat(from)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("not a regular file: " + from)
-	}
-	if err := os.Chmod(from, info.Mode().Perm()|0600); err != nil {
-		return err
-	}
-	if os.Rename(from, to) == nil {
-		return nil
-	}
-	return errors.Join(streamCopy(from, to, info.Mode().Perm()|0600), os.Chtimes(to, info.ModTime(), info.ModTime()))
-}
-
-// replaceStreamed follows the same rules as replace without holding whole files in memory.
-func (p Plan) replaceStreamed(from, shipped, dst, job string) (bool, error) {
-	info, err := os.Lstat(from)
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, errors.New("not a regular file on the PC")
-	}
-	fresh, err := p.localized(from, info.Size(), job)
-	if err != nil {
-		return false, err
-	}
-	if fresh != from {
-		defer os.Remove(fresh)
-	}
-	before, err := os.Lstat(dst)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, err
-	}
-	if err == nil {
-		if !before.Mode().IsRegular() {
-			return false, errors.New("not a regular file here")
-		}
-		if same, err := sameContent(dst, fresh); err != nil || same {
-			return false, err
-		}
-		if same, err := sameContent(dst, shipped); err != nil || !same {
-			return false, errors.New("changed here while the job ran")
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-		return false, err
-	}
-	tmp, err := linkOrCopy(fresh, filepath.Dir(dst))
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(tmp)
-	now := time.Now()
-	if err := errors.Join(os.Chmod(tmp, info.Mode().Perm()|0600), os.Chtimes(tmp, now, now)); err != nil {
-		return false, err
-	}
-	// Comparing and copying a large file takes long enough for someone to edit it.
-	if after, err := os.Lstat(dst); !untouched(before, after) || err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, errors.New("changed here while it was copied back")
-	}
-	return true, os.Rename(tmp, dst)
-}
-
-// localized returns a file with the paths of this machine: from itself, or a rewritten copy of a small text file.
-func (p Plan) localized(from string, size int64, job string) (string, error) {
-	if size > maxRewrite {
-		return from, nil
-	}
-	f, err := os.Open(from)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxRewrite+1))
-	if err != nil {
-		return "", err
-	}
-	if len(data) > maxRewrite || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return from, nil
-	}
-	text := p.bundle.restore(string(data), job)
-	if text == string(data) {
-		return from, nil
-	}
-	out, err := os.CreateTemp(filepath.Dir(from), ".rlock-")
-	if err != nil {
-		return "", err
-	}
-	_, err = out.WriteString(text)
-	if err = errors.Join(err, out.Close()); err != nil {
-		os.Remove(out.Name())
-		return "", err
-	}
-	return out.Name(), nil
-}
-
-func untouched(before, after os.FileInfo) bool {
-	if before == nil || after == nil {
-		return before == nil && after == nil
-	}
-	return os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
-}
-
-func sameContent(a, b string) (bool, error) {
-	var files [2]*os.File
-	var sizes [2]int64
-	for i, name := range []string{a, b} {
-		f, err := os.Open(name)
-		if err != nil {
-			return false, err
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil {
-			return false, err
-		}
-		files[i], sizes[i] = f, info.Size()
-	}
-	if sizes[0] != sizes[1] {
-		return false, nil
-	}
-	left, right := make([]byte, compareChunk), make([]byte, compareChunk)
-	for {
-		n, errA := io.ReadFull(files[0], left)
-		m, errB := io.ReadFull(files[1], right)
-		if !bytes.Equal(left[:n], right[:m]) {
-			return false, nil
-		}
-		for _, err := range []error{errA, errB} {
-			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-				return false, err
-			}
-		}
-		if errA != nil || errB != nil {
-			return errA != nil && errB != nil, nil
-		}
-	}
-}
-
-func linkOrCopy(from, dir string) (string, error) {
-	f, err := os.CreateTemp(dir, ".rlock-")
-	if err != nil {
-		return "", err
-	}
-	tmp := f.Name()
-	if err := errors.Join(f.Close(), os.Remove(tmp)); err != nil {
-		return "", err
-	}
-	if os.Link(from, tmp) == nil {
-		return tmp, nil
-	}
-	if err := streamCopy(from, tmp, 0600); err != nil {
-		return "", err
-	}
-	return tmp, nil
-}
-
-func streamCopy(from, to string, mode fs.FileMode) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if err = errors.Join(err, out.Close()); err != nil {
-		os.Remove(to)
-	}
-	return err
 }

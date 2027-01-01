@@ -134,9 +134,6 @@ func (c *Carry) Output(to io.Writer, home string) Output {
 }
 
 func (c *Carry) Return(ctx context.Context, r Return) error {
-	names, wanted, err := c.plan.returning(ctx, r.Changes)
-	if err != nil {
-		return err
-	}
-	return c.plan.putBack(names, wanted, r.Files, r.Sent, r.Home, func() (string, error) { return r.Keep, nil })
+	names, wanted, incomplete := c.plan.returning(ctx, r.Changes)
+	return errors.Join(incomplete, c.plan.putBack(names, wanted, r.Files, r.Sent, r.Home, func() (string, error) { return r.Keep, nil }))
 }

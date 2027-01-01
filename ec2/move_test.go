@@ -336,8 +336,9 @@ func TestAttend(t *testing.T) {
 func TestAttendBringsFilesBack(t *testing.T) {
 	x := newCrossing(t, map[string]any{"follow": []step{{"text": "done\n"}}})
 	writeFiles(t, x.dir, map[string]string{
-		"results/main/changes.json":       `{"Changed":["src/a.txt","src/new.txt"],"Deleted":[],"omitted":""}`,
+		"results/main/changes.json":       `{"Changed":["src/a.txt","src/new.txt","src/web/Agents.md","src/../escaped.txt"],"Deleted":[],"omitted":""}`,
 		"results/main/returned/src/a.txt": "two", "results/main/returned/src/new.txt": "new",
+		"results/main/returned/src/web/Agents.md": "theirs", "results/main/returned/escaped.txt": "x",
 	})
 	sent, err := x.send(t.Context())
 	if err != nil {
@@ -351,6 +352,14 @@ func TestAttendBringsFilesBack(t *testing.T) {
 		if got, err := os.ReadFile(filepath.Join(x.repo, name)); err != nil || string(got) != want {
 			t.Errorf("%s = %q, %v", name, got, err)
 		}
+	}
+	for _, name := range []string{"web/Agents.md", "../escaped.txt"} {
+		if _, err := os.Lstat(filepath.Join(x.repo, name)); !os.IsNotExist(err) {
+			t.Errorf("%s came back: %v", name, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(ec2.ResultsDir(), sent.ID(), "main/kept/src/web/Agents.md.held")); err != nil || string(got) != "theirs" {
+		t.Errorf("kept = %q, %v", got, err)
 	}
 	writeFiles(t, x.dir, map[string]string{"results/main/changes.json": `{"Changed":[],"Deleted":[],"omitted":"it changed 6000 files, too many to copy back"}`})
 	again, err := x.send(t.Context())
