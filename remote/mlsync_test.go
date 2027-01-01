@@ -192,6 +192,11 @@ func TestCredentialFilesOutsideTheProjectStayHere(t *testing.T) {
 		write(t, map[string]string{filepath.Join(data, name): "x"})
 	}
 	write(t, map[string]string{base + "/wrap.sh": "cat " + data + "/.pypirc"})
+	for link, target := range map[string]string{"innocent": "data/id_ecdsa", "settings": "data/.kube"} {
+		if err := os.Symlink(filepath.Join(base, target), filepath.Join(base, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	kept := []string{data + "/.docker/daemon.json", data + "/a.csv"}
 	for name, tc := range map[string]struct {
 		command string
@@ -207,6 +212,8 @@ func TestCredentialFilesOutsideTheProjectStayHere(t *testing.T) {
 		"keyring":         {command: "ls " + data + "/.gnupg", reason: "credentials"},
 		"key":             {command: "cat " + data + "/id_ecdsa", reason: "credentials"},
 		"key in a script": {command: "sh " + base + "/wrap.sh", reason: "credentials"},
+		"link to a key":   {command: "cat " + base + "/innocent", reason: "credentials"},
+		"through a link":  {command: "cat " + base + "/settings/config", reason: "credentials"},
 	} {
 		for mode, mlSync := range map[string]bool{"": false, " with ml_sync": true} {
 			t.Run(name+mode, func(t *testing.T) {

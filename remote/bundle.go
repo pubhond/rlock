@@ -131,10 +131,11 @@ func (b *bundle) add(p string) {
 		return
 	}
 	info, err := os.Stat(p)
+	real, _ := filepath.EvalSymlinks(p)
 	switch {
 	case err != nil:
 		b.shared = append(b.shared, p)
-	case excluded(strings.TrimPrefix(p, "/"), nil) || b.private(p):
+	case excluded(strings.TrimPrefix(p, "/"), nil) || secret(real) || b.private(p):
 		b.reason = "it uses " + p + ", which may hold credentials"
 	case info.IsDir():
 		b.shared = append(b.shared, p)
