@@ -1,5 +1,6 @@
 import concurrent.futures
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -27,6 +28,15 @@ CGROUP = Path("/sys/fs/cgroup")
 UPLOAD_PATIENCE = 600
 MOST_RETURNED = 5000
 MOST_RETURNED_BYTES = 500 * 1024**2
+BUILDS = Path.home() / ".cache/go-build"
+KEEP_BUILDS = 2 * 3600
+LOW_DISK = 20 * 1024**3
+MIN_DISK = 5 * 1024**3
+NO_DISK = 1024**3
+CLEAN_EVERY = 60
+NO_SPACE = (errno.ENOSPC, errno.EDQUOT)
+
+full = {"at": 0.0, "cleaned": 0.0, "emptied": 0.0}
 
 
 def write(path, value):
@@ -36,6 +46,67 @@ def write(path, value):
         stream.flush()
         os.fsync(stream.fileno())
     tmp.replace(path)
+
+
+def write_when_possible(path, value):
+    while True:
+        try:
+            return write(path, value)
+        except OSError as exc:
+            if exc.errno not in NO_SPACE:
+                raise
+            full["at"] = time.time()
+        time.sleep(1)
+
+
+def held_bytes(path):
+    entries = [path, *path.iterdir()] if path.is_dir() else [path]
+    return sum(entry.lstat().st_blocks * 512 for entry in entries)
+
+
+def make_room(active):
+    now = time.time()
+    total, _, free = shutil.disk_usage(ROOT)
+    low = min(LOW_DISK, total // 4)
+    if free < NO_DISK:
+        full["at"] = now
+    idle = not active and free < MIN_DISK
+    last = "emptied" if idle else "cleaned"
+    if free >= low or now - full[last] < CLEAN_EVERY:
+        return
+    builds = []
+    for path in BUILDS.glob("[0-9a-f][0-9a-f]/*-[ad]"):
+        with contextlib.suppress(OSError):
+            builds.append((path.lstat().st_mtime, path))
+    for used, path in sorted(builds):
+        if free >= 2 * low or not idle and now - used < KEEP_BUILDS:
+            break
+        with contextlib.suppress(OSError):
+            size = held_bytes(path)
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            free += size
+    if idle and shutil.which("docker"):
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            docker("system", "prune", "-f", "--volumes")
+    full[last] = time.time()
+
+
+def must_wait(active):
+    return bool(active) and shutil.disk_usage(ROOT).free < MIN_DISK
+
+
+@contextlib.contextmanager
+def outlive_full_disk():
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in NO_SPACE:
+            raise
+        full["at"] = time.time()
+        print(f"[rlock] {exc}", file=sys.stderr, flush=True)
 
 
 @contextlib.contextmanager
@@ -309,10 +380,14 @@ def run(batch, job, part, slot, cpus):
                 if carried:
                     give_back(work, before, output)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            log.write(f"{exc}\n".encode())
             code = CANCELLED if stop.exists() else 125
+            with contextlib.suppress(OSError):
+                log.write(f"{exc}\n".encode())
         finally:
-            write(
+            if code not in (0, CANCELLED) and full["at"] >= start:
+                with contextlib.suppress(OSError):
+                    log.write(b"[rlock] the disk of this worker was full\n")
+            write_when_possible(
                 output / "result.json", {"code": code, "seconds": time.time() - start}
             )
             shutil.rmtree(work, ignore_errors=True)
@@ -629,11 +704,12 @@ def serve(slots, idle):
     last, last_idle, _, _ = usage()
     with concurrent.futures.ThreadPoolExecutor(slots) as pool:
         while True:
-            with locked():
+            make_room(active)
+            with outlive_full_disk(), locked():
                 for key, (_, _, _, _, future) in list(active.items()):
                     if future.done():
-                        future.result()
                         del active[key]
+                        future.result()
                 total, unused, memory, available = usage()
                 memory, available = capped(memory, available)
                 cpu_pct = (
@@ -644,6 +720,7 @@ def serve(slots, idle):
                 last, last_idle = total, unused
                 kept = reserve(memory)
                 waiting = 0
+                wait = must_wait(active)
                 for batch, job, part, slot, cpu, ram in schedule(
                     pending(active),
                     slots,
@@ -669,7 +746,7 @@ def serve(slots, idle):
                             {"code": 75 if expired else 2, "seconds": 0},
                         )
                         activity.touch()
-                    elif slot is None:
+                    elif slot is None or wait:
                         waiting += 1
                     else:
                         output.mkdir(exist_ok=True)

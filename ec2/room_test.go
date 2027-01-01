@@ -26,6 +26,8 @@ func TestRoomFits(t *testing.T) {
 		"no cores":                     {room: with(func(r *ec2.Room) { r.ReservedCores = 30 }), me: small},
 		"memory is reserved":           {room: with(func(r *ec2.Room) { r.ReservedMB = 55000 }), me: small},
 		"memory is in use":             {room: with(func(r *ec2.Room) { r.UsedMB = 55000 }), me: small},
+		"the disk is almost full":      {room: with(func(r *ec2.Room) { r.FreeGB = new(4.9) }), me: small},
+		"the disk has room":            {room: with(func(r *ec2.Room) { r.FreeGB = new(5.0) }), me: small, want: true},
 		"some memory stays free":       {room: idle, me: ec2.Need{Cores: 1, MemoryMB: 61441}},
 		"ports are free":               {room: idle, me: browser, want: true},
 		"ports are taken":              {room: with(func(r *ec2.Room) { r.Resources = []string{"host-ports"} }), me: browser},
