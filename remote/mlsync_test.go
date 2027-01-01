@@ -558,6 +558,36 @@ func TestIgnoredFilesThatTheWorkerCannotTell(t *testing.T) {
 	}
 }
 
+func TestArtifactsOfAnotherJob(t *testing.T) {
+	root, id := t.TempDir(), filepath.Base(jobDir)
+	stub(t, map[string]string{
+		"ssh":   `echo '{"job_id":"../../escaped","artifacts":[{"path":"x","size_bytes":1}]}'`,
+		"rsync": `for to; do :; done; mkdir -p "$to"; echo x > "$to/x"`,
+	})
+	p := Plan{Host: "pc", Root: root}
+	if p.attachedArtifacts(t.Context(), id) {
+		t.Error("accepted the answer about another job")
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(root), "escaped*")); len(left) > 0 {
+		t.Errorf("wrote %v", left)
+	}
+}
+
+func TestArtifactDir(t *testing.T) {
+	t.Parallel()
+	id := filepath.Base(jobDir)
+	for name, want := range map[string]bool{id: true, "": false, "..": false, "../x": false, id + "/x": false, strings.ToUpper(id): false} {
+		root := filepath.Join(t.TempDir(), "root")
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := artifactDir(root, name)
+		if (err == nil) != want || want && dir != filepath.Join(root, ".rlock-artifacts", id) {
+			t.Errorf("artifactDir(%q) = %q, %v", name, dir, err)
+		}
+	}
+}
+
 func TestBroadFoldersAreNotReturnedTo(t *testing.T) {
 	home := "/home/someone"
 	t.Setenv("HOME", home)

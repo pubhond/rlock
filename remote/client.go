@@ -576,6 +576,9 @@ func (p Plan) collect(ctx context.Context, id string, rec history.Run) bool {
 }
 
 func artifactDir(root, id string) (string, error) {
+	if !validID.MatchString(id) {
+		return "", errors.New("invalid job id")
+	}
 	base := filepath.Join(root, ".rlock-artifacts")
 	if err := os.Mkdir(base, 0700); err != nil && !os.IsExist(err) {
 		return "", err

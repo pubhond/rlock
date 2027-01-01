@@ -160,6 +160,9 @@ func (p Plan) jobStatus(ctx context.Context, id string) (JobStatus, error) {
 	var s JobStatus
 	err := p.ask(ctx, &s, "job-status", id)
 	s.Host = p.Host
+	if err == nil && s.JobID != id {
+		return JobStatus{}, fmt.Errorf("%s answered about another job than %s", p.Host, id)
+	}
 	return s, err
 }
 
