@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestCodexSessionDir(t *testing.T) {

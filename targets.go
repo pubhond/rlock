@@ -7,7 +7,7 @@ import (
 	"os"
 	"text/tabwriter"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 // pcAllowed says whether runs may go to the PC. A config that cannot be read

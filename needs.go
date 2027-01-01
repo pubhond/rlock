@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"rlock/fastlane"
-	"rlock/history"
+	"github.com/pubhond/rlock/fastlane"
+	"github.com/pubhond/rlock/history"
 )
 
 const (

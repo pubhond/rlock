@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"rlock/dashboard"
-	"rlock/history"
-	"rlock/remote"
+	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/remote"
 )
 
 func server(t *testing.T) http.Handler {

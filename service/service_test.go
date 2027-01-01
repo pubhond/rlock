@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/service"
+	"github.com/pubhond/rlock/service"
 )
 
 func TestPlist(t *testing.T) {

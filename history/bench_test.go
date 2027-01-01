@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/history"
-	"rlock/history/historytest"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/history/historytest"
 )
 
 const usualRuns = 10_000

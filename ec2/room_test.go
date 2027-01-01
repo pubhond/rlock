@@ -3,7 +3,7 @@ package ec2_test
 import (
 	"testing"
 
-	"rlock/ec2"
+	"github.com/pubhond/rlock/ec2"
 )
 
 func TestRoomFits(t *testing.T) {

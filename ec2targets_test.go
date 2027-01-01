@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestTargetsWithoutAWorker(t *testing.T) {

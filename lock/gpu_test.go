@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/lock"
+	"github.com/pubhond/rlock/lock"
 )
 
 type fakeGPUs struct {

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"syscall"
 
-	"rlock/lock"
+	"github.com/pubhond/rlock/lock"
 )
 
 const unrecorded = "unrecorded"

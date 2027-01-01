@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"rlock/ec2"
-	"rlock/history"
+	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/history"
 )
 
 func (s Server) workerHistory(c ec2.Config) history.Store {

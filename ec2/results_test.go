@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/ec2"
+	"github.com/pubhond/rlock/ec2"
 )
 
 const adhocWorker = `{"account":"012345678901","region":"us-east-1","profile":"test","hourly_usd":1,"instance":"i-aaaaaaaa","projects":["REPO"],"adhoc":{"launched":"2026-12-31T08:00:00Z","until":"2099-12-31T14:00:00Z"}}`

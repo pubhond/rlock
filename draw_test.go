@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 func TestDraw(t *testing.T) {

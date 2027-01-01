@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"rlock/download"
+	"github.com/pubhond/rlock/download"
 )
 
 const (

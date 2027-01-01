@@ -33,14 +33,15 @@ One command, `rlock hook`, tells agents how to use rlock, so no `CLAUDE.md` or `
 
 It denies instead of rewriting the command because other PreToolUse hooks (e.g. RTK) also rewrite `go test`/`make`/`npm`, and competing rewrites race.
 
-[Install rlock](../README.md#1-install-it) first, then add these under `hooks` in `~/.claude/settings.json`, and in `~/.codex/hooks.json` for Codex:
+[Install rlock](../README.md#-quick-start) first, then add these under `hooks` in `~/.claude/settings.json`, and in `~/.codex/hooks.json` for Codex:
 
 ```json
-"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "~/.local/bin/rlock hook", "timeout": 10}]}],
-"SessionStart": [{"hooks": [{"type": "command", "command": "~/.local/bin/rlock hook", "timeout": 10}]}],
-"SubagentStart": [{"hooks": [{"type": "command", "command": "~/.local/bin/rlock hook", "timeout": 10}]}]
+"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "~/go/bin/rlock hook", "timeout": 10}]}],
+"SessionStart": [{"hooks": [{"type": "command", "command": "~/go/bin/rlock hook", "timeout": 10}]}],
+"SubagentStart": [{"hooks": [{"type": "command", "command": "~/go/bin/rlock hook", "timeout": 10}]}]
 ```
 
+- `~/go/bin` is where Go puts programs. If `command -v rlock` prints another path, use that one.
 - Codex skips a new or changed hook until you approve it with `/hooks`.
 - Before `rlock ec2 up`, Claude Code asks you. Codex has no such question in its hooks, so there it is blocked and you run it yourself.
 - A command that must stay on this machine in every session belongs in `local` in `remote.json`, not in the instructions of a project.

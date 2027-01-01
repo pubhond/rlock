@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/lock"
+	"github.com/pubhond/rlock/lock"
 )
 
 func hold(t *testing.T, root string) *lock.Lease {

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"rlock/provisioning"
-	ec2scripts "rlock/provisioning/ec2"
+	"github.com/pubhond/rlock/provisioning"
+	ec2scripts "github.com/pubhond/rlock/provisioning/ec2"
 )
 
 const (

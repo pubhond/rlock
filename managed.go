@@ -17,12 +17,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"rlock/history"
-	"rlock/joblog"
-	"rlock/lock"
-	"rlock/match"
-	"rlock/mcp"
-	"rlock/remote"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/joblog"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/mcp"
+	"github.com/pubhond/rlock/remote"
 )
 
 // Everything in this file applies only to runs with one of the flags of

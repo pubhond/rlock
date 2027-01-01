@@ -24,17 +24,17 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"rlock/dashboard"
-	"rlock/ec2"
-	"rlock/fastlane"
-	"rlock/history"
-	"rlock/hook"
-	"rlock/joblog"
-	"rlock/lock"
-	"rlock/match"
-	"rlock/remote"
-	"rlock/service"
-	"rlock/usage"
+	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/fastlane"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/hook"
+	"github.com/pubhond/rlock/joblog"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/remote"
+	"github.com/pubhond/rlock/service"
+	"github.com/pubhond/rlock/usage"
 )
 
 const (
@@ -1668,7 +1668,7 @@ func installedBinary() (string, error) {
 		return "", err
 	}
 	if strings.Contains(bin, string(filepath.Separator)+"go-build") {
-		return "", fmt.Errorf("this is a temporary `go run` binary; install rlock first (GOBIN=$HOME/.local/bin go install .) and run that one")
+		return "", fmt.Errorf("this is a temporary `go run` binary; install rlock first (go install github.com/pubhond/rlock@latest) and run that one")
 	}
 	return bin, nil
 }

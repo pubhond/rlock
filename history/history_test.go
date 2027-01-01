@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 func at(day int, hour int) time.Time {

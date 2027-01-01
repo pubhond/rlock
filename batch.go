@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"rlock/ec2"
-	"rlock/remote"
+	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/remote"
 )
 
 // ec2Run holds the flags that only a run with -target ec2 has.

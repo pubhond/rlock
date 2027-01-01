@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"rlock/lock"
-	"rlock/match"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
 )
 
 // Enabled says which optional parts of rlock are on.

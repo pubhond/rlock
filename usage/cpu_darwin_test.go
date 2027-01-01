@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 func TestSystemCPU(t *testing.T) {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/lock"
-	"rlock/usage"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/usage"
 )
 
 func TestNoMemory(t *testing.T) {

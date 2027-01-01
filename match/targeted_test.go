@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestTargeted(t *testing.T) {

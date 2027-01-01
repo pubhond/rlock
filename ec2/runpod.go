@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	ec2scripts "rlock/provisioning/ec2"
+	ec2scripts "github.com/pubhond/rlock/provisioning/ec2"
 )
 
 const (

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 var errNoReading = errors.New("no reading")

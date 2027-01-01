@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 func TestCallerAttend(t *testing.T) {

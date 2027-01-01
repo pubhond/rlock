@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/joblog"
+	"github.com/pubhond/rlock/joblog"
 )
 
 const idle = "[rlock] no jobs are running; new ones will appear here"

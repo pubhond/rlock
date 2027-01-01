@@ -20,10 +20,10 @@ sequenceDiagram
 1. On the PC, install `rsync`, `git` and `flock` (part of util-linux), and the tools of your projects, such as compilers, Node and Docker.
 2. Make an account there for the jobs. All jobs share it, and an account that may use Docker has the rights of root, so only send code that you trust.
 3. On the machine that sends the jobs, add the PC to `~/.ssh/config`, here as `my-pc`, with a key that works without a question. Connect once by hand, compare the fingerprint and accept it: rlock refuses a host that SSH does not know.
-4. Put rlock on the PC, from this repository. Both machines need the same version.
+4. Put rlock on the PC. Both machines need the same version.
 
    ```sh
-   env -u GOBIN GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go install .
+   env -u GOBIN GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go install github.com/pubhond/rlock@latest
    ssh my-pc 'mkdir -p .local/bin'
    scp "$(go env GOPATH)/bin/linux_amd64/rlock" my-pc:.local/bin/rlock
    ssh my-pc .local/bin/rlock status

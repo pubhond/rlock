@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestProcessDir(t *testing.T) {

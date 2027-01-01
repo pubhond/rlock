@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 const editEvery = time.Second

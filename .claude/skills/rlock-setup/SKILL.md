@@ -5,17 +5,17 @@ description: Use when someone wants to install, set up, update or remove rlock o
 
 # Set up rlock on this machine
 
-Work from the root of the rlock checkout, on macOS or Linux. `rlock help <command>` explains every flag and `rlock help config` every setting. Read them instead of guessing.
+Works on macOS and Linux. The guides that this skill links to are in the rlock repository, but the program does not need a copy of it. `rlock help <command>` explains every flag and `rlock help config` every setting. Read them instead of guessing.
 
 The files in the user's home folder are theirs. Before you change one, such as `~/.claude/settings.json`, show what you will add, and keep everything that is in it.
 
 ## 1. Install the program
 
 ```sh
-GOBIN="$HOME/.local/bin" go install .
+go install github.com/pubhond/rlock@latest
 ```
 
-This needs Go 1.26 or newer. Done when `command -v rlock` prints a path in a new shell. If it does not, add `export PATH="$HOME/.local/bin:$PATH"` to the shell profile.
+This needs Go 1.26 or newer. Done when `command -v rlock` prints a path in a new shell. If it does not, add `export PATH="$(go env GOPATH)/bin:$PATH"` to the shell profile.
 
 ## 2. See one command wait for another
 
@@ -23,10 +23,10 @@ Start `rlock run -- sleep 20` in the background, and then `rlock run -- echo "my
 
 ## 3. Add the hook
 
-The hook stops an agent that starts a heavy command, and tells it to use `rlock run`. Add the three entries from [Claude Code and Codex](../../../docs/projects.md#claude-code-and-codex) under `hooks` in `~/.claude/settings.json`, in `~/.codex/hooks.json`, or in both. Then ask the hook about a command:
+The hook stops an agent that starts a heavy command, and tells it to use `rlock run`. Use the path that `command -v rlock` prints. Add the three entries from [Claude Code and Codex](../../../docs/projects.md#claude-code-and-codex) under `hooks` in `~/.claude/settings.json`, in `~/.codex/hooks.json`, or in both. Then ask the hook about a command:
 
 ```sh
-printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "go test ./..." "$PWD" | ~/.local/bin/rlock hook
+printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "go test ./..." "$PWD" | rlock hook
 ```
 
 Done when the settings file is still valid JSON and the answer has `"permissionDecision":"deny"`. Tell the user that sessions which are open now need a restart, and that Codex asks them to approve the hook with `/hooks`.
@@ -58,5 +58,5 @@ Done when every heavy command of the project gives `deny`, and `git status` give
 
 ## Update and remove
 
-- **Update:** `git pull`, then step 1 again. If the dashboard is a service, run `rlock service install` too.
-- **Remove:** `rlock service uninstall` on macOS, then the hook entries and `~/.local/bin/rlock`. The settings in `~/.config/rlock` and the history in `~/.local/state/rlock` go only if the user says so.
+- **Update:** step 1 again. If the dashboard is a service, run `rlock service install` too.
+- **Remove:** `rlock service uninstall` on macOS, then the hook entries and the program itself. The settings in `~/.config/rlock` and the history in `~/.local/state/rlock` go only if the user says so.

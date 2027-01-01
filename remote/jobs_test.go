@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/history"
-	"rlock/remote"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/remote"
 )
 
 // The test binary also plays rlock on both machines.

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 type engineStand struct {

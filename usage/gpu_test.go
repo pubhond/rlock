@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 func fakeGPUs(t *testing.T, files map[string]string) {

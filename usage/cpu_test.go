@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 func TestIdleMeter(t *testing.T) {

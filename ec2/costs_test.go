@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rlock/ec2"
+	"github.com/pubhond/rlock/ec2"
 )
 
 func TestSpotCompute(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 const mb = 1024 * 1024

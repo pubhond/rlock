@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 func TestBaseImages(t *testing.T) {

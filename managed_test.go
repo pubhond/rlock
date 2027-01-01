@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"rlock/lock"
-	"rlock/remote"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/remote"
 )
 
 func settle(t *testing.T, args ...string) (m managedRun, target string, wait time.Duration, err error) {

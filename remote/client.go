@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"rlock/history"
-	"rlock/lock"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/lock"
 )
 
 type Config struct {

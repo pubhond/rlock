@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 const (

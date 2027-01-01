@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"rlock/history"
-	"rlock/usage"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/usage"
 )
 
 type Job struct {

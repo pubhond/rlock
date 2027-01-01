@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/lock"
+	"github.com/pubhond/rlock/lock"
 )
 
 func TestFills(t *testing.T) {

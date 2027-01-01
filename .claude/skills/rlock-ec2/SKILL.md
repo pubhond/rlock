@@ -5,7 +5,7 @@ description: Use when someone wants rlock to run heavy commands, large test batc
 
 # Run heavy commands on an EC2 worker
 
-`rlock ec2 up` rents a Spot instance for a few hours. While it is up, commands of approved projects that wait on this machine move there. It goes away with `rlock ec2 down`, after 10 minutes without work, or at the end of `-hours`. rlock has to work on this machine first: see the skill `rlock-setup`.
+`rlock ec2 up` rents a Spot instance for a few hours. While it is up, commands of approved projects that wait on this machine move there. It goes away with `rlock ec2 down`, after 10 minutes without work, or at the end of `-hours`. rlock has to work on this machine first: see the skill `rlock-setup`. Use the newest version, with `go install github.com/pubhond/rlock@latest`.
 
 ## Money and secrets
 

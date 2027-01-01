@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/history"
+	"github.com/pubhond/rlock/history"
 )
 
 func commands(t *testing.T, s history.Store) []string {

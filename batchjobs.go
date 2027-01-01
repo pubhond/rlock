@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"rlock/ec2"
-	"rlock/match"
-	"rlock/remote"
+	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/remote"
 )
 
 // The job commands take the ID of a batch too, so that nobody needs to remember

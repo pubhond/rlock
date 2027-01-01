@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/usage"
+	"github.com/pubhond/rlock/usage"
 )
 
 func sampleUntil(t *testing.T, pid int, enough func(usage.Peak) bool) usage.Peak {

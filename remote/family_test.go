@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rlock/remote"
+	"github.com/pubhond/rlock/remote"
 )
 
 func git(t *testing.T, dir string, args ...string) {

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"rlock/draw"
-	"rlock/history"
-	"rlock/match"
+	"github.com/pubhond/rlock/draw"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/match"
 )
 
 func job(project, command string, change func(*history.Run)) history.Run {

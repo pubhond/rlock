@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 
-	"rlock/dashboard"
-	"rlock/remote"
+	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/remote"
 )
 
 const (

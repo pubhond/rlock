@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"rlock/lock"
-	"rlock/match"
+	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/match"
 )
 
 const resultsKept = 14 * 24 * time.Hour

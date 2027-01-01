@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rlock/match"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestHeavy(t *testing.T) {

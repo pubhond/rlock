@@ -3,9 +3,9 @@ package fastlane_test
 import (
 	"testing"
 
-	"rlock/fastlane"
-	"rlock/history"
-	"rlock/match"
+	"github.com/pubhond/rlock/fastlane"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/match"
 )
 
 func TestQuickRuns(t *testing.T) {

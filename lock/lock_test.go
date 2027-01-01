@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"rlock/lock"
+	"github.com/pubhond/rlock/lock"
 )
 
 func open(t *testing.T, root, name string) *lock.Resource {

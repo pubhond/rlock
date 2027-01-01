@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"rlock/history"
-	"rlock/match"
+	"github.com/pubhond/rlock/history"
+	"github.com/pubhond/rlock/match"
 )
 
 type Kind int
