@@ -488,6 +488,12 @@ func TestProgramsInQuotes(t *testing.T) {
 		"text for another program":    {"docker exec db psql -c \"lint $x\"", []string{"docker"}},
 		"many quotes that never end":  {"tee out\n" + strings.Repeat("\"$(", 200), []string{"tee"}},
 		"quote that ends a line down": {"bash -c \"\ntee $x\n\"", []string{"bash", "tee"}},
+		"call of make itself":         {"check:\n\t$(MAKE) lint\n\ttee out", []string{"tee"}},
+		"word after a make variable":  {"\tgo run example.com/lint@v$(LINT_VERSION) lint -config a.yaml", []string{"go"}},
+		"word after a variable":       {"${RUNNER} lint; tee ${OUT:-a} lint", []string{"tee"}},
+		"word after a command":        {"tee $(date +%s) lint", []string{"tee", "date"}},
+		"word after nested commands":  {"tee $(basename $(git rev-parse HEAD)) lint", []string{"tee", "git", "basename"}},
+		"short command in a text":     {"n=$(nproc) make lint", []string{"make", "nproc"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

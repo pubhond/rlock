@@ -35,15 +35,17 @@ var (
 	moveAgain  = time.Minute
 	moveSettle = 2 * time.Second
 
-	usesDocker = regexp.MustCompile(`\b(?:docker|docker-compose|podman|supabase|testcontainers)\b`)
-	shellText  = regexp.MustCompile(`\b(ba|da|z)?sh\s+(-\S+\s+(\w+\s+)?)*-\w*c\s+$`)
-	unescape   = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`, "\\`", "`")
-	separator  = regexp.MustCompile("[\n;|&(){}`\"]")
-	assignment = regexp.MustCompile(`^\w+\+?=`)
-	duration   = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
-	program    = regexp.MustCompile(`^[A-Za-z0-9][\w.+-]*$`)
-	leading    = strings.Fields("if then do else elif while until ! exec env time nohup command builtin xargs sudo timeout")
-	builtins   = strings.Fields("[ alias bg break cd continue declare done echo esac eval exit export false fc fg fi for case function getopts hash in jobs kill let local printf pwd read readonly return set shift source test times trap true type typeset ulimit umask unalias unset wait")
+	usesDocker   = regexp.MustCompile(`\b(?:docker|docker-compose|podman|supabase|testcontainers)\b`)
+	shellText    = regexp.MustCompile(`\b(ba|da|z)?sh\s+(-\S+\s+(\w+\s+)?)*-\w*c\s+$`)
+	unescape     = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`, "\\`", "`")
+	separator    = regexp.MustCompile("[\n;|&(){}`\"]")
+	expansion    = regexp.MustCompile(`\$(?:\(([^(){}]*)\)|\{[^(){}]*\})`)
+	makeVariable = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	assignment   = regexp.MustCompile(`^\w+\+?=`)
+	duration     = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
+	program      = regexp.MustCompile(`^[A-Za-z0-9][\w.+-]*$`)
+	leading      = strings.Fields("if then do else elif while until ! exec env time nohup command builtin xargs sudo timeout")
+	builtins     = strings.Fields("[ alias bg break cd continue declare done echo esac eval exit export false fc fg fi for case function getopts hash in jobs kill let local printf pwd read readonly return set shift source test times trap true type typeset ulimit umask unalias unset wait")
 )
 
 type mover struct {
@@ -268,9 +270,23 @@ func (m *mover) attend(ctx context.Context, waited time.Duration) (int, error) {
 	return code, err
 }
 
+func withoutExpansions(text string) string {
+	for expansion.MatchString(text) {
+		var inside strings.Builder
+		text = expansion.ReplaceAllStringFunc(text, func(found string) string {
+			if commands := expansion.FindStringSubmatch(found)[1]; !makeVariable.MatchString(commands) {
+				inside.WriteString("\n" + commands)
+			}
+			return "$_"
+		})
+		text += inside.String()
+	}
+	return text
+}
+
 func programs(text string) []string {
 	text = strings.ReplaceAll(text, "\\\n", " ")
-	text = withoutQuotes(text)
+	text = withoutExpansions(withoutQuotes(text))
 	var names []string
 	for _, step := range separator.Split(text, -1) {
 		words := strings.Fields(step)
