@@ -37,7 +37,7 @@ A detached batch gives up on parts that have not started after 24 hours unless y
 
 ## 🧬 Checkpoint Gremlins
 
-The optional [Gremlins setup](gremlins/README.md) keeps individual verdicts and test maps on the retained disk. It works for explicit EC2 jobs, including scripts that invoke `gremlins unleash`, when the job puts `~/queue/tools` first on its own `PATH`. A resumed part still prepares its tests and database. The dashboard counts saved verdicts separately from completed parts.
+The optional [Gremlins setup](gremlins/README.md) keeps individual verdicts and test maps on the retained disk. It works for explicit EC2 jobs, including scripts that invoke `gremlins unleash`. A resumed part still prepares its tests and database. The dashboard counts saved verdicts separately from completed parts.
 
 ## Browser and Compose jobs
 

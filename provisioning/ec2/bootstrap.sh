@@ -97,7 +97,8 @@ npm --version
 cat >/usr/local/lib/rlock-tools.sh <<'EOF'
 @TOOLS@
 EOF
-bash /usr/local/lib/rlock-tools.sh || echo "RLOCK_NOTE tools are missing" >/dev/console
+tools=/usr/local/lib/rlock-tools.sh
+bash $tools || bash $tools || echo "RLOCK_NOTE the tools of tools.sh could not be installed" >/dev/console
 @BROWSERS@
 apt-get clean
 runuser -u rlock -- env HOME=/home/rlock docker info >/dev/null

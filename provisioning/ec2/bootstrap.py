@@ -6,6 +6,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+def tabs(code):
+    return re.sub(r"(?m)^(?:    )+", lambda m: "\t" * (len(m[0]) // 4), code)
+
+
 def user_data(directory, cfg, is_spot, fresh=False):
     public = (directory / "worker.pub").read_text().split()
     if (
@@ -16,8 +20,8 @@ def user_data(directory, cfg, is_spot, fresh=False):
         raise ValueError("expected an Ed25519 public key")
     script = (HERE / "bootstrap.sh").read_text()
     for name, value in {
-        "WATCH": (HERE / "gremlins/watch.py").read_text(),
-        "WORKER": (HERE / "worker.py").read_text(),
+        "WATCH": tabs((HERE / "gremlins/watch.py").read_text()),
+        "WORKER": tabs((HERE / "worker.py").read_text()),
         "TOOLS": (HERE / "tools.sh").read_text(),
         "BROWSERS": (HERE.parent / "browsers.sh").read_text(),
         "KEY": " ".join(public[:2]),

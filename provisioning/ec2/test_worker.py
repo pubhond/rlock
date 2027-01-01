@@ -298,6 +298,26 @@ class QueueChangesTest(unittest.TestCase):
             worker.run(batch, job, "main", 0, 1)
         self.assertEqual((batch / "results/main/run.log").read_text(), ".\nfound\n")
 
+    def test_a_job_has_its_own_folder_for_programs(self):
+        (self.root / "tools").mkdir()
+        for folder, said in [(self.root / "tools", "with checkpoints"), (self.root, "stock")]:
+            (folder / "gremlins").write_text(f"#!/bin/sh\necho {said}\n")
+            (folder / "gremlins").chmod(0o755)
+        own = '"$NPM_CONFIG_PREFIX/bin/own"'
+        script = f"gremlins; own || {{ echo echo own >{own}; chmod +x {own}; own; }}"
+        for batch in [self.batch(c * 24, args=("sh", "-c", script)) for c in "ab"]:
+            with (
+                patch.object(worker, "POD", "runpod"),
+                patch.dict(
+                    worker.os.environ, PATH=f"{self.root}:{worker.os.environ['PATH']}"
+                ),
+            ):
+                job = json.loads((batch / "job.json").read_text())
+                worker.run(batch, job, "main", 0, 1)
+            said = (batch / "results/main/run.log").read_text().splitlines()
+            self.assertEqual((said[0], said[-1]), ("with checkpoints", "own"))
+            self.assertIn("not found", said[1])
+
     def test_a_pod_stops_itself_and_tries_again_if_it_cannot(self):
         activity = self.root / "activity"
         activity.touch()

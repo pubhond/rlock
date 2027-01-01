@@ -237,6 +237,14 @@ func TestUpFails(t *testing.T) {
 	}
 }
 
+func TestUpTellsWhatIsMissing(t *testing.T) {
+	w := newWorld(t, map[string]any{"console": "RLOCK_NOTE the tools could not be installed\r\n" + readyConsole})
+	w.up()
+	if !strings.Contains(w.out.String(), "[rlock] the tools could not be installed\n") {
+		t.Errorf("output:\n%s", w.out)
+	}
+}
+
 func TestUpNextZone(t *testing.T) {
 	w := newWorld(t, map[string]any{"fail": map[string]string{"run-instances subnet-d": "InsufficientInstanceCapacity"}})
 	w.up()

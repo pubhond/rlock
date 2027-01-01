@@ -22,10 +22,10 @@ From an approved project run the usual command, for example
 
 ```sh
 rlock run -target ec2 -detach -cores 2 -memory-mb 4096 -- \
-  bash -ec '"$HOME/queue/tools/gremlins" unleash --test-selection --schemata --workers 1 ./internal/store -o "$RLOCK_OUTPUT/report.json"'
+  bash -ec 'gremlins unleash --test-selection --schemata --workers 1 ./internal/store -o "$RLOCK_OUTPUT/report.json"'
 ```
 
-The job PATH ends with `~/queue/tools`, so a plain `gremlins` is the stock one. Call `"$HOME/queue/tools/gremlins"` for checkpoints. For a script that calls `gremlins` itself, start it with `PATH="$HOME/queue/tools:$PATH"`.
+In a job, a plain `gremlins` is this one.
 
 ## What survives
 
