@@ -268,7 +268,7 @@ class QueueChangesTest(unittest.TestCase):
             worker.run(batch, job, "main", 0, 1)
         result = json.loads((batch / "results/main/result.json").read_text())
         log = (batch / "results/main/run.log").read_text()
-        self.assertEqual((result["code"], log.split()), (0, ["src", "tmp"]))
+        self.assertEqual((result["code"], log.split()), (0, ["own", "src", "tmp"]))
 
     def test_a_pod_runs_without_database_services(self):
         batch = self.batch(
