@@ -37,7 +37,10 @@ systemctl daemon-reload
 systemctl enable --now rlock-limit`
 )
 
-var publicKey = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
+var (
+	publicKey = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
+	comments  = regexp.MustCompile(`(?m)^[ \t]*#([^!\n].*)?\n`)
+)
 
 type BootOptions struct {
 	Key   string
@@ -58,7 +61,7 @@ func UserData(o BootOptions) ([]byte, error) {
 	script := ec2scripts.Bootstrap
 	for _, part := range []struct{ name, value string }{
 		{"WATCH", ec2scripts.Watch},
-		{"WORKER", ec2scripts.Worker},
+		{"WORKER", comments.ReplaceAllString(ec2scripts.Worker, "")},
 		{"TOOLS", ec2scripts.Tools},
 		{"BROWSERS", provisioning.Browsers},
 		{"KEY", key},

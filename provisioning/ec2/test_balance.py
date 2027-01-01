@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -17,10 +18,12 @@ class BalanceTest(unittest.TestCase):
         self.src = self.root / "b/jobs" / self.key
         self.dst = self.root / "a/jobs" / self.key
         self.stage = self.root / "a/incoming" / ("move-" + "b" * 24)
-        self.routes = self.root / "routes"
-        self.routes.mkdir()
+        self.routes = self.root / "ec2/routes"
+        self.routes.mkdir(parents=True)
+        snapshot = hashlib.sha256(b"/checkout").hexdigest()[:24]
         self.job = {
-            "snapshot": "f" * 24,
+            "args": ["go", "test"],
+            "snapshot": snapshot,
             "parts": ["one", "two", "three", "four"],
             "cores": 2,
             "memory_mb": 2048,
@@ -28,7 +31,12 @@ class BalanceTest(unittest.TestCase):
             "movable": True,
         }
         move.write(self.routes / (self.key + ".json"), {"b": self.job["parts"]})
-        self.peers = {n: {"projects": ["f" * 24], "name": n} for n in "ab"}
+        (self.root / "batches").mkdir()
+        self.record = self.root / "batches" / (self.key + ".json")
+        self.sent = {"root": "/checkout", "command": "go test"}
+        self.sent["parts"] = self.job["parts"]
+        move.write(self.record, self.sent)
+        self.peers = {n: {"projects": [snapshot], "name": n} for n in "ab"}
         for node in "ab":
             state = self.root / node
             (state / "jobs").mkdir(parents=True)
@@ -65,7 +73,7 @@ class BalanceTest(unittest.TestCase):
         move.write(self.src / "job.json", self.job)
         self.peers["a"]["projects"] = []
         self.assertIsNone(self.choose())
-        self.peers["a"]["projects"] = ["f" * 24]
+        self.peers["a"]["projects"] = [self.job["snapshot"]]
         (self.routes / (self.key + ".collect")).touch()
         self.assertIsNone(self.choose())
 
@@ -135,6 +143,27 @@ class BalanceTest(unittest.TestCase):
         states["a"]["batches"].clear()
         states["b"]["batches"][self.key]["waiting"] = []
         self.assertIsNone(balance.plan(states, self.peers, {}, self.routes))
+
+    def test_only_work_that_was_sent_from_here(self):
+        for name, job, sent in [
+            ("no record", {}, None),
+            ("a damaged record", {}, {"root": None}),
+            ("another project", {}, dict(self.sent, root="/elsewhere")),
+            ("another part", {"parts": ["one", "two", "three", "five"]}, self.sent),
+        ]:
+            with self.subTest(name):
+                self.record.unlink(missing_ok=True)
+                if sent:
+                    move.write(self.record, sent)
+                move.write(self.src / "job.json", dict(self.job, **job))
+                self.assertIsNone(self.choose())
+
+    def test_a_listed_batch_of_an_older_version_needs_no_record(self):
+        self.record.unlink()
+        states = {n: move.inventory(self.root / n) for n in "ab"}
+        settings = {"legacy": [self.key]}
+        task = balance.plan(states, self.peers, settings, self.routes)
+        self.assertEqual(task["parts"], ["three", "four"])
 
     def test_release_refuses_unmarked_running_work(self):
         task = self.choose()

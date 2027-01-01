@@ -76,7 +76,7 @@ func (w *Worker) Room(ctx context.Context) (Room, error) {
 	ctx, cancel := context.WithTimeout(ctx, answerLimit)
 	defer cancel()
 	var r Room
-	data, err := w.conn.ssh(ctx, "status").Output()
+	data, err := output(w.conn.ssh(ctx, "status"))
 	if err != nil {
 		return r, fmt.Errorf("the EC2 worker does not answer: %w", err)
 	}

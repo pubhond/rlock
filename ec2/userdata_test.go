@@ -64,6 +64,12 @@ func TestUserData(t *testing.T) {
 			if strings.LastIndex(script, "shutdown -c") > strings.Index(script, timer) || strings.LastIndex(script, "shutdown -h") != strings.Index(script, timer)+strings.Index(timer, "shutdown -h") {
 				t.Error("the end of the worker is not its last timer")
 			}
+			if left := regexp.MustCompile(`(?m)^[ \t]*# .*`).FindString(script); left != "" {
+				t.Errorf("a comment takes up room: %q", left)
+			}
+			if !strings.HasPrefix(script, "#!/bin/bash\n") || !strings.Contains(script, "#!/usr/bin/python3\n") {
+				t.Error("a first line that names an interpreter is gone")
+			}
 			if strings.Contains(script, "fstrim") {
 				t.Error("disks made by run-instances cannot be trimmed")
 			}

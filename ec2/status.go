@@ -44,7 +44,7 @@ type JobStatus struct {
 func (c connection) readStatus(ctx context.Context) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "ssh", slices.Concat(c.options, []string{c.host, "python3", "-"})...)
 	cmd.Stdin = strings.NewReader(statusScript)
-	return cmd.Output()
+	return output(cmd)
 }
 
 const statusScript = `

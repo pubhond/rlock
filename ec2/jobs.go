@@ -321,7 +321,7 @@ func (c connection) collect(ctx context.Context, worker, key, dst string) (int, 
 }
 
 func (c connection) exitCode(ctx context.Context, key string) (int, error) {
-	data, err := exec.CommandContext(ctx, "ssh", slices.Concat(c.options, []string{c.host, "cat", "queue/jobs/" + key + "/results/done.json"})...).Output()
+	data, err := output(exec.CommandContext(ctx, "ssh", slices.Concat(c.options, []string{c.host, "cat", "queue/jobs/" + key + "/results/done.json"})...))
 	if err != nil {
 		return 125, err
 	}
