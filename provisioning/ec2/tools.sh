@@ -39,15 +39,16 @@ fetch https://registry.npmjs.org/agent-browser/-/agent-browser-0.36.0.tgz agent-
 fetch https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz pnpm.tgz bfcc1bcbad279b13a516c446a75b3c58b6904b45d57a1951411015e50b751a80 &
 fetch https://files.pythonhosted.org/packages/py3/c/copier/$copier $copier 1d2135e282ff493f1ab6a65367adba7bede5afc66ed29481e81b30b5d5e534b9 &
 GOBIN=$bin GOMAXPROCS=8 go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.2 &
-for job in $(jobs -p); do wait "$job"; done
+failed=
+for job in $(jobs -p); do wait "$job" || failed=1; done
+[[ -z $failed ]]
 python3 -m zipfile -e terraform.zip terraform
 tar -xzf uv.tar.gz --strip-components=1
 tar -xzf shellcheck.tar.gz --strip-components=1
 tar -xzf actionlint.tar.gz actionlint
 install -m 755 terraform/terraform uv uvx shellcheck actionlint buf "$bin"
 npm install --global --ignore-scripts --no-fund --no-audit --loglevel error ./agent-browser.tgz ./pnpm.tgz
-UV_TOOL_DIR=/usr/local/lib/uv-tools UV_TOOL_BIN_DIR=$bin UV_PYTHON_PREFERENCE=only-system uv tool install --quiet --exclude-newer 2026-12-31 ./$copier
-chmod 644 /usr/local/lib/uv-tools/.lock
+UV_TOOL_DIR=/usr/local/lib/uv-tools UV_TOOL_BIN_DIR=$bin UV_PYTHON_PREFERENCE=only-system uv tool install --quiet --no-build --exclude-newer 2026-12-31 ./$copier
 browser=/usr/local/lib/node_modules/agent-browser/bin
 chmod 755 $browser/agent-browser-linux-*
 rm $bin/agent-browser

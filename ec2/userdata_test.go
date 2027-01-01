@@ -3,7 +3,9 @@ package ec2_test
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/base64"
 	"io"
+	"math/rand/v2"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -16,7 +18,9 @@ import (
 
 func TestUserData(t *testing.T) {
 	t.Parallel()
-	key := "ssh-ed25519 " + strings.Repeat("A", 68)
+	random := make([]byte, 51)
+	rand.NewChaCha8([32]byte{}).Read(random)
+	key := "ssh-ed25519 " + base64.StdEncoding.EncodeToString(random)
 	until := time.Unix(1798750800, 0)
 	for name, tc := range map[string]struct {
 		key   string
@@ -57,7 +61,7 @@ func TestUserData(t *testing.T) {
 				t.Errorf("not filled in: %v", left)
 			}
 			timer := "left=$(( (1798750800 - $(date +%s)) / 60 ))\nexec shutdown -h \"+$(( left > 0 ? left : 0 ))\"\n"
-			for _, want := range []string{tc.want, "rlock-worker serve 24 2400\n", "restrict " + key + "'", timer, "systemctl enable --now rlock-limit\n", "copier-", "--exclude-newer", "--ignore-scripts", "go/pkg/mod .docker-data;", "\nbash /usr/local/lib/rlock-tools.sh ||", "Environment=PATH=/usr/local/bin:/usr/bin:/bin:$(pg_config --bindir):/home/rlock/go/bin\n"} {
+			for _, want := range []string{tc.want, "rlock-worker serve 24 2400\n", "restrict " + key + "'", timer, "systemctl enable --now rlock-limit\n", "copier-", "--exclude-newer", "--ignore-scripts", "go/pkg/mod .docker-data;", "\ntools=/usr/local/lib/rlock-tools.sh\nbash $tools || bash $tools ||", "Environment=PATH=/usr/local/bin:/usr/bin:/bin:$(pg_config --bindir):/home/rlock/go/bin\n"} {
 				if !strings.Contains(script, want) {
 					t.Errorf("script lacks %q", want)
 				}
@@ -81,10 +85,15 @@ func TestUserData(t *testing.T) {
 			}
 			_, worker, _ := strings.Cut(script, "cat >/usr/local/bin/rlock-worker <<'EOF'\n")
 			worker, _, _ = strings.Cut(worker, "\nEOF\n")
-			same := exec.CommandContext(t.Context(), "python3", "-I", "-c", "import ast,sys\nsent,kept=sys.stdin.read().split(chr(0))\nassert ast.dump(ast.parse(sent))==ast.dump(ast.parse(kept))")
+			same := exec.CommandContext(t.Context(), "python3", "-I", "-c", "import ast,sys\nsent,kept=sys.stdin.read().split(chr(0))\nsame=lambda s:ast.dump(ast.parse(s)).replace(chr(92)+\"t\",\" \"*4)\nassert same(sent)==same(kept)")
 			same.Stdin = strings.NewReader(worker + "\x00" + ec2scripts.Worker)
 			if out, err := same.CombinedOutput(); err != nil {
 				t.Errorf("the worker changed on its way: %v: %s", err, out)
+			}
+			for _, got := range regexp.MustCompile(`(?m)^curl .* -o "?([^"\n]+)"?\n(.*)`).FindAllStringSubmatch(script, -1) {
+				if !strings.HasPrefix(got[2], "echo \"$") || !strings.HasSuffix(got[2], "sum  "+got[1]+"\" | sha256sum -c -") {
+					t.Errorf("%s is used without a check: %s", got[1], got[2])
+				}
 			}
 			if kept := regexp.MustCompile(`(?m)^tar -x[a-np-zJ]*f .* -C /.*`).FindAllString(script, -1); kept != nil {
 				t.Errorf("the owner in the archive can be the account of the jobs: %q", kept)

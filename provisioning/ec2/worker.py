@@ -285,6 +285,10 @@ def run(batch, job, part, slot, cpus):
             set_aside(work)
             work.mkdir(parents=True)
             (work / "tmp").mkdir()
+            own = work / "own/bin"
+            own.mkdir(parents=True)
+            if (ROOT / "tools/gremlins").exists():
+                (own / "gremlins").symlink_to(ROOT / "tools/gremlins")
             (output / "started").touch()
             if (output / "files").exists():
                 shutil.rmtree(output / "files")
@@ -304,7 +308,8 @@ def run(batch, job, part, slot, cpus):
             env = dict(
                 {**os.environ, **job.get("env", {})},
                 RLOCK_WORKER=POD or "ec2",
-                PATH=os.environ["PATH"] + os.pathsep + str(ROOT / "tools"),
+                PATH=f"{own}:{os.environ['PATH']}:{ROOT / 'tools'}",
+                NPM_CONFIG_PREFIX=str(own.parent),
                 RLOCK_PART=part,
                 TMPDIR=str(work / "tmp"),
                 RLOCK_OUTPUT=str(output / "files"),
