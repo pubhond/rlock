@@ -36,7 +36,8 @@ var (
 	moveSettle = 2 * time.Second
 
 	usesDocker = regexp.MustCompile(`\b(?:docker|docker-compose|podman|supabase|testcontainers)\b`)
-	quoted     = regexp.MustCompile("'[^'\n]*'|\"[^\"$`\n]*\"")
+	shellText  = regexp.MustCompile(`\b(ba|da|z)?sh\s+(-\S+\s+(\w+\s+)?)*-\w*c\s+$`)
+	unescape   = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`, "\\`", "`")
 	separator  = regexp.MustCompile("[\n;|&(){}`\"]")
 	assignment = regexp.MustCompile(`^\w+\+?=`)
 	duration   = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
@@ -269,7 +270,7 @@ func (m *mover) attend(ctx context.Context, waited time.Duration) (int, error) {
 
 func programs(text string) []string {
 	text = strings.ReplaceAll(text, "\\\n", " ")
-	text = quoted.ReplaceAllString(text, "_")
+	text = withoutQuotes(text)
 	var names []string
 	for _, step := range separator.Split(text, -1) {
 		words := strings.Fields(step)
@@ -285,6 +286,93 @@ func programs(text string) []string {
 		}
 	}
 	return names
+}
+
+func withoutQuotes(text string) string {
+	var plain strings.Builder
+	var inside []string
+	for i := 0; i < len(text); i++ {
+		if end, commands := quote(text[i:]); end > 0 {
+			before := plain.String()
+			if shellText.MatchString(before[max(0, len(before)-40):]) {
+				commands = []string{unescape.Replace(text[i+1 : i+end-1])}
+			}
+			plain.WriteByte('_')
+			inside = append(inside, commands...)
+			i += end - 1
+			continue
+		}
+		plain.WriteByte(text[i])
+		if text[i] == '\\' && i+1 < len(text) {
+			i++
+			plain.WriteByte(text[i])
+		}
+	}
+	for _, commands := range inside {
+		plain.WriteString("\n" + withoutQuotes(commands))
+	}
+	return plain.String()
+}
+
+func quote(text string) (end int, commands []string) {
+	if text[0] == '\'' {
+		if n := strings.IndexAny(text[1:], "'\n"); n >= 0 && text[n+1] == '\'' {
+			return n + 2, nil
+		}
+		return 0, nil
+	}
+	if text[0] != '"' {
+		return 0, nil
+	}
+	for i := 1; i < len(text); i++ {
+		start, size := i+1, 0
+		switch {
+		case text[i] == '"':
+			return i + 1, commands
+		case text[i] == '\n':
+			return 0, nil
+		case text[i] == '\\':
+			i++
+			continue
+		case text[i] == '`':
+			size = strings.IndexByte(text[start:], '`')
+		case strings.HasPrefix(text[i:], "$("):
+			start++
+			size = closing(text[start:])
+		default:
+			continue
+		}
+		if size < 0 {
+			return 0, nil
+		}
+		commands = append(commands, text[start:start+size])
+		i = start + size
+	}
+	return 0, nil
+}
+
+func closing(text string) int {
+	depth := 0
+	for i := 0; i < len(text); i++ {
+		if end, _ := quote(text[i:]); end > 0 {
+			i += end - 1
+			continue
+		}
+		switch text[i] {
+		case '\'', '"':
+			return -1
+		case '\\':
+			i++
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
 }
 
 func whoMoved(before, now []lock.Info) []string {
