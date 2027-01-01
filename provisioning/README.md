@@ -1,11 +1,13 @@
 # Windows worker
 
-Use a dedicated Ubuntu 24.04 WSL2 distribution on a trusted PC. The Windows setup account needs administrator access over SSH. The test account can control Docker and therefore has root-equivalent access inside the distribution. Keep untrusted jobs off this machine.
+Use a dedicated Ubuntu 24.04 WSL2 distribution on a trusted PC. The Windows setup account needs administrator access over SSH. The test account can control Docker and therefore has root-equivalent access inside the distribution. **Do not count on WSL to keep a job away from Windows.** Windows mounts and interop are off, but both are settings inside Linux: a job that is root there can probably mount a Windows drive or turn interop on again, with the rights of the logon task, which runs as administrator. Keep untrusted jobs off this machine.
+
+An administrator step on Windows never takes a file that jobs can change on trust: copy scripts to Windows over the administrator's own access, or use [`send.sh`](#scripts-that-you-run-on-the-pc), which gives you a checksum to type along.
 
 1. Run `ansible-playbook -i inventory.yml provisioning/windows.yml` to check Windows, virtualization, disks and SSH. The inventory group is `windows`. Set `ansible_shell_type` to the Windows OpenSSH default shell if it differs from cmd.
-2. Run `import.ps1` on Windows over SSH with PowerShell. It imports the Ubuntu image into a new `rlock` distribution, on D unless `-Root` names another folder. Check that this name and the destination directory are unused before the first run.
-3. Cross-compile the Linux binary on your own machine with `env -u GOBIN GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go install github.com/pubhond/rlock@latest`. Go puts it in `$(go env GOPATH)/bin/linux_amd64/rlock`, or in `$(go env GOPATH)/bin` when your own machine runs Linux on amd64 too. Transfer the binary, a dedicated runner public key and the provisioning scripts over SSH. In the new distribution install the binary as `/usr/local/bin/rlock`, the public key as `/root/runner.pub`, `start.sh` as `/usr/local/sbin/start-rlock` and `console.py` as `/usr/local/sbin/rlock-console.py`. The logon window shows commands, queue events, test output and exit codes. SSH activity goes to `/var/log/rlock-ssh.log` in the distribution, because an SSH server that logs to the window stops accepting connections while the window is paused, for example when text in it is selected. Test output may include sensitive values. The console reads the existing per-job logs as the runner account and keeps no separate copy. Run `bash ubuntu.sh` as root in that distribution. Name more Ubuntu packages behind it if your projects need them. For browser suites run `bash browsers.sh` inside the dedicated distribution as root. This installs Chrome and Edge in the distribution and downloads the other browser builds into the test account. Record the printed Linux host fingerprint over the authenticated setup connection.
-4. Terminate only the new distribution after provisioning to apply its WSL settings. Windows mounts and interop are disabled. Run `register.ps1 -ListenAddress PC_IP -ClientAddress MY_IP` on Windows with start.ps1 alongside it. This registers a logon task for the current interactive user and exposes port 2222 only to `MY_IP`, the address of the machine that sends the jobs. Reserve both LAN addresses. The user must sign in after reboot.
+2. Run `import.ps1` on Windows over SSH with PowerShell. It imports the Ubuntu image into a new `rlock` distribution, in `D:\rlock` unless `-Root` names another folder. It gives that folder an access list for the user who runs it, SYSTEM and Administrators only, and stops when the folder or something in it belongs to another account. Check that this name and the destination directory are unused before the first run. On a PC that was set up before, run it once more with `wsl --shutdown` done, to protect the folder that is there.
+3. Cross-compile the Linux binary on your own machine with `env -u GOBIN GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go install github.com/pubhond/rlock@latest`. Go puts it in `$(go env GOPATH)/bin/linux_amd64/rlock`, or in `$(go env GOPATH)/bin` when your own machine runs Linux on amd64 too. Transfer the binary, a dedicated runner public key and the provisioning scripts over SSH. In the new distribution install the binary as `/usr/local/bin/rlock`, the public key as `/root/runner.pub`, `start.sh` as `/usr/local/sbin/start-rlock` and `console.py` as `/usr/local/sbin/rlock-console.py`. The logon window shows commands, queue events, test output and exit codes. SSH activity goes to `/var/log/rlock-ssh.log` in the distribution, because an SSH server that logs to the window stops accepting connections while the window is paused, for example when text in it is selected. Test output may include sensitive values. The console reads the existing per-job logs as the runner account and keeps no separate copy. Run `bash ubuntu.sh` as root in that distribution. It installs one exact version of Go and of Node, and takes them only with the SHA-256 that is in the script, from [go.dev/dl](https://go.dev/dl/) and the `SHASUMS256.txt` of [that Node release](https://nodejs.org/dist/v26.15.1/SHASUMS256.txt). Name more Ubuntu packages behind it if your projects need them. For browser suites run `bash browsers.sh` inside the dedicated distribution as root. This installs Chrome and Edge in the distribution and downloads the other browser builds into the test account. Record the printed Linux host fingerprint over the authenticated setup connection.
+4. Terminate only the new distribution after provisioning to apply its WSL settings. Windows mounts and interop are disabled. Run `register.ps1 -ListenAddress PC_IP -ClientAddress MY_IP` on Windows with start.ps1 alongside it, both copied to Windows over the administrator's own access and not through the distribution. This registers a logon task for the current interactive user and exposes port 2222 only to `MY_IP`, the address of the machine that sends the jobs. Reserve both LAN addresses. The user must sign in after reboot.
 5. Verify the forwarded SSH host fingerprint before pinning it. On your own machine, configure an SSH alias to use the dedicated runner key, port 2222, strict host checking and user `rlock`. Verify `rlock status`, Docker, a real remote test and cleanup before enabling any automatic routes. Remove temporary Windows setup access once provisioning is complete.
 
 ## Worker updates
@@ -20,42 +22,37 @@ If the address of your own machine changes, the PC drops its connections. Run `S
 
 Linux cannot start Windows programs, and some work, such as compacting the Linux disk file, needs Linux to be off. `windows-ssh.ps1` sets up the SSH server of Windows for that. Only the address of your own machine can reach it, only with its own key, and passwords are refused. The key gives administrator rights on the PC, so keep it on your own machine.
 
-Make the key and put the script with its values on the PC:
+Make the key, and send the script with its values to the PC:
 
 ```sh
 ssh-keygen -t ed25519 -N '' -C rlock-windows -f ~/.ssh/rlock_windows_ed25519
-{ echo '& {'; cat provisioning/windows-ssh.ps1; echo "} -ListenAddress PC_IP -ClientAddress MY_IP -PublicKey '$(cat ~/.ssh/rlock_windows_ed25519.pub)'"; } | ssh my-pc 'cat > w'
+bash provisioning/send.sh my-pc provisioning/windows-ssh.ps1 -ListenAddress PC_IP -ClientAddress MY_IP -PublicKey "'$(cat ~/.ssh/rlock_windows_ed25519.pub)'"
 ```
 
-Then type this once in an administrator PowerShell on the PC. It does not disturb running jobs:
+Then type the line that it prints, once, in an administrator PowerShell on the PC. It does not disturb running jobs.
 
-```powershell
-wsl -d rlock -u rlock --cd /home/rlock cat w | out-string | iex
-```
+The script stops when `C:\ProgramData\ssh` or a file in it belongs to another account, or when others can change it, because somebody may have put it there. Look at what is in it, run `Stop-Service sshd` if that service runs, move the folder away and type the line again.
 
 The script leaves the Windows account name and the server's public key in `~/.cache/rlock/windows-ssh` on the PC. Use them for a `rlock-windows` entry in your own `~/.ssh/config`, with strict host checking.
 
 To remove the access, run `Stop-Service sshd; Set-Service sshd -StartupType Disabled; Remove-NetFirewallRule -Name rlock-windows` in an administrator PowerShell.
 
-`test-windows-ssh.ps1` tests the script with stand-ins for the Windows commands, in any PowerShell 7.
+`test-windows-ssh.ps1`, `test-import.ps1` and `test-send.ps1` test these scripts with stand-ins for the Windows commands, in any PowerShell 7. `test-ubuntu.sh` tests the downloads of `ubuntu.sh`.
+
+## Scripts that you run on the PC
+
+Jobs can change every file of the account `rlock`, so a file there is not safe to run as administrator. `send.sh` on your own machine puts a script in that account's home folder, as `w`, and prints one line to type on the PC. The line reads `w` once and runs it only when its SHA-256 starts with the 16 digits that your own machine computed.
 
 ## Startup script updates
 
-`start.sh` and `console.py` belong to root on the PC, and `start.ps1` to the Windows administrator. Copy them over from your own machine, then run the rest in an administrator PowerShell on the PC while no job is running. It closes the old window and opens a new one.
+`start.sh` and `console.py` belong to root on the PC, and `start.ps1` to the Windows administrator. Send them from your own machine, from the rlock checkout:
 
 ```sh
-scp provisioning/{start.ps1,start.sh,console.py} my-pc:.local/share/rlock/provisioning/
+cd provisioning
+bash send.sh my-pc update.ps1 -StartPs1 @start.ps1 -StartSh @start.sh -Console @console.py
 ```
 
-```powershell
-wsl.exe -d rlock -u root --cd /home/rlock/.local/share/rlock/provisioning -- install -m 755 start.sh /usr/local/sbin/start-rlock
-wsl.exe -d rlock -u root --cd /home/rlock/.local/share/rlock/provisioning -- install -m 644 console.py /usr/local/sbin/rlock-console.py
-$new = wsl.exe -d rlock -u rlock --cd / -- cat /home/rlock/.local/share/rlock/provisioning/start.ps1
-if ($LASTEXITCODE -eq 0) { $new | Set-Content "$env:ProgramFiles\rlock\start.ps1" -Encoding Ascii }
-wsl.exe -d rlock -u root --cd / -- pkill -f ^sshd:./usr/sbin/sshd.-D
-while ((Get-ScheduledTask rlock-runner).State -eq 'Running') { Start-Sleep -Milliseconds 200 }
-Start-ScheduledTask rlock-runner
-```
+Then type the line that it prints in an administrator PowerShell on the PC while no job is running. It installs the three files, closes the old window and opens a new one.
 
 ## Test databases
 
@@ -73,7 +70,7 @@ A run next to the first one of the same project needs a database server of its o
 `import.ps1` creates the distribution in `D:\rlock\ubuntu`, or under the folder given with `-Root`. Databases are much faster on an SSD. To move it with a WSL version that has no `--import-in-place`:
 
 1. Stop the `rlock-runner` task and run `wsl --shutdown`.
-2. Copy `ext4.vhdx` to the new folder.
+2. Make the new folder, give it the same access list, and copy `ext4.vhdx` into it: `icacls F:\rlock /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"`.
 3. Under `HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss`, find the key whose `DistributionName` is `rlock` and set its `BasePath` to the new folder.
 4. Start the task and check a real job before deleting the old copy.
 
