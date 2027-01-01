@@ -52,6 +52,9 @@ func standInRun(job remote.Job) history.Run {
 	}
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT)
+	if exists("late") {
+		signals = nil
+	}
 	stopped := func() history.Run {
 		rec.Outcome, rec.ExitCode = history.Interrupted, 130
 		return rec
@@ -101,6 +104,9 @@ func standInRun(job remote.Job) history.Run {
 		rec.Outcome, rec.ExitCode = history.Failed, 128+int(ws.Signal())
 	} else if rec.ExitCode = cmd.ProcessState.ExitCode(); rec.ExitCode != 0 {
 		rec.Outcome = history.Failed
+	}
+	if rec.ExitCode == 130 && remote.CancelRequested(job.ID) {
+		return stopped()
 	}
 	rec.OOMKilled = rec.ExitCode == 137
 	return rec
@@ -565,19 +571,29 @@ func TestAttachedJobWithAnImage(t *testing.T) {
 }
 
 func TestAttachedJobWithAnImageIsCancelled(t *testing.T) {
-	p := newPC(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	go func() {
-		p.awaitFile("ready")
-		cancel()
-	}()
-	rec, err := p.send(ctx, remote.Job{Image: "ml-base"}, `touch "$FIXTURE/ready"; exec sleep 8`)
+	for name, late := range map[string]bool{
+		"the worker sees the signal": false,
+		"the command ends first":     true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPC(t)
+			if late {
+				p.write("late", "")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			go func() {
+				p.awaitFile("ready")
+				cancel()
+			}()
+			rec, err := p.send(ctx, remote.Job{Image: "ml-base"}, `touch "$FIXTURE/ready"; exec sleep 8`)
 
-	if err == nil || rec.Outcome != history.Interrupted {
-		t.Errorf("run = %+v, err = %v", rec, err)
-	}
-	if exists(p.jobDir(rec.JobID)) {
-		t.Error("the job was not removed")
+			if err == nil || rec.Outcome != history.Interrupted {
+				t.Errorf("run = %+v, err = %v", rec, err)
+			}
+			if exists(p.jobDir(rec.JobID)) {
+				t.Error("the job was not removed")
+			}
+		})
 	}
 }
 
