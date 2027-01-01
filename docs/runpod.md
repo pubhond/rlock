@@ -6,7 +6,7 @@ This has been tested against a fake RunPod API, not yet against RunPod itself. W
 
 ## Set it up
 
-1. Create a RunPod API key that can manage pods, and save it in a file that only you can read.
+1. Create a RunPod API key that can manage pods and run commands on them (`pods:write`), and save it in a file that only you can read. In a team account the role also needs the Terminal permission.
 2. Put `runpod.json` next to the global rlock config, `~/.config/rlock/runpod.json`:
 
 ```json
@@ -55,7 +55,7 @@ rlock runpod delete -force                              # deletes the pod and it
 
 - A changed `image`, `gpu` or disk size takes effect on a new pod. Collect your results, then run `rlock runpod delete -force`.
 - Machines that share a network volume each have a pod and a queue of their own, and share the caches.
-- Files are copied over SSH to the pod's public address. A pod gets a new host key at each start, and rlock trusts the first one it sees.
+- Files are copied over SSH to the pod's public address. A pod gets a new host key at each start. rlock asks RunPod for it, by running a command on the pod through the API, and connects only to a pod that has that key. It does not connect when RunPod cannot run the command, or when the image keeps its host keys outside `/etc/ssh`.
 - The pod has no database or Docker services, unlike an EC2 worker.
 - Jobs get the image's environment, without the pod's API key.
 - In a RunPod team account, add `~/.config/rlock/runpod/key.pub` to the account's SSH keys, as team pods ignore `PUBLIC_KEY`.

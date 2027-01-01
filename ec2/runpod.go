@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -325,19 +326,47 @@ func (p *podSettings) create(ctx context.Context, publicKey string) (*pod, error
 	return &made, p.save(made.ID, false)
 }
 
-func (p *podSettings) connection(found pod) connection {
-	direct := found.SSH.Direct
+// A stopped pod comes back with a new host key, so keys are kept per start.
+func (p *podSettings) knownHosts(found pod) string {
 	var started int64
 	if found.StartedAt != nil {
 		started = found.StartedAt.Unix()
 	}
-	// A stopped pod comes back with a new host key, so keys are kept per start.
-	// The first one seen is trusted.
-	hosts := filepath.Join(p.dir, "hosts", found.ID+"-"+strconv.FormatInt(started, 10))
+	return filepath.Join(p.dir, "hosts", found.ID+"-"+strconv.FormatInt(started, 10)+".keys")
+}
+
+var podHostKey = regexp.MustCompile(`(?m)^(?:ssh|ecdsa)-[a-z0-9@.-]+ [A-Za-z0-9+/=]+`)
+
+func (p *podSettings) trust(ctx context.Context, found pod) error {
+	hosts := p.knownHosts(found)
+	if _, err := os.Stat(hosts); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var answer struct{ Stdout string }
+	body := map[string]any{"command": []string{"sh", "-c", "cat /etc/ssh/ssh_host_*_key.pub"}}
+	err := p.call(ctx, http.MethodPost, "/pods/"+found.ID+"/exec", body, &answer)
+	var known []byte
+	for _, key := range podHostKey.FindAllString(answer.Stdout, -1) {
+		known = fmt.Appendf(known, "%s %s\n", found.ID, key)
+	}
+	if err == nil && known == nil {
+		err = errors.New("it gave none")
+	}
+	if err != nil {
+		return fmt.Errorf("could not get the host key of pod %s from RunPod: %w", found.ID, err)
+	}
+	if err := os.WriteFile(hosts+".new", known, 0600); err != nil {
+		return err
+	}
+	return os.Rename(hosts+".new", hosts)
+}
+
+func (p *podSettings) connection(found pod) connection {
+	direct := found.SSH.Direct
 	return connection{
 		started: found.StartedAt,
 		host:    direct.Username + "@" + direct.Host, hourly: found.Cost, instanceType: cmpGPU(p), market: "on-demand",
-		options: []string{"-F", "/dev/null", "-T", "-i", filepath.Join(p.dir, "key"), "-p", strconv.Itoa(direct.Port), "-oIdentitiesOnly=yes", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=10", "-oServerAliveCountMax=3", "-oStrictHostKeyChecking=accept-new", "-oHostKeyAlias=" + found.ID, "-oUserKnownHostsFile=" + hosts},
+		options: []string{"-F", "/dev/null", "-T", "-i", filepath.Join(p.dir, "key"), "-p", strconv.Itoa(direct.Port), "-oIdentitiesOnly=yes", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=10", "-oServerAliveCountMax=3", "-oStrictHostKeyChecking=yes", "-oHostKeyAlias=" + found.ID, "-oUserKnownHostsFile=" + p.knownHosts(found)},
 	}
 }
 
@@ -488,11 +517,17 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 				break
 			}
 			conn := p.connection(*found)
+			err := p.trust(ctx, *found)
 			if !start {
+				if err != nil {
+					return none, "", err
+				}
 				return conn, "running", nil
 			}
 			// The server for SSH can take a moment after the container is up.
-			err := p.bootstrap(ctx, conn, *found, podName(publicKey))
+			if err == nil {
+				err = p.bootstrap(ctx, conn, *found, podName(publicKey))
+			}
 			if err == nil {
 				// New work and a start move the stop time, and so does a pod that
 				// still has the short one of a start that was cut off.
