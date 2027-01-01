@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pubhond/rlock/history"
 )
 
 func buildRLock(t *testing.T) string {
@@ -136,8 +138,9 @@ func TestLocalDetach(t *testing.T) {
 func TestLocalDetachCancel(t *testing.T) {
 	bin := buildRLock(t)
 	env := detachEnv(t)
+	started := filepath.Join(t.TempDir(), "started")
 
-	out := runCLI(t, bin, env, "run", "-detach", "-target", "local", "--", "sleep", "30")
+	out := runCLI(t, bin, env, "run", "-detach", "-target", "local", "--", "sh", "-c", "touch "+started+"; exec sleep 30")
 	var start struct {
 		JobID string `json:"job_id"`
 	}
@@ -145,8 +148,14 @@ func TestLocalDetachCancel(t *testing.T) {
 		t.Fatalf("bad JSON %q: %v", out, err)
 	}
 
-	// Give the worker a moment to start sleeping.
-	time.Sleep(400 * time.Millisecond)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the job never started")
+		}
+	}
 
 	cancelRaw := runCLI(t, bin, env, "job", "cancel", start.JobID, "-grace", "2s", "-json")
 	var report struct {
@@ -159,6 +168,14 @@ func TestLocalDetachCancel(t *testing.T) {
 	}
 	if report.Host != "local" || report.Status != "cancelled" || !report.Finished {
 		t.Fatalf("unexpected cancel report: %+v", report)
+	}
+	var runs []history.Run
+	raw := runCLI(t, bin, env, "history", "-json")
+	if err := json.Unmarshal([]byte(raw), &runs); err != nil {
+		t.Fatalf("bad history JSON %q: %v", raw, err)
+	}
+	if len(runs) != 1 || runs[0].Outcome != history.Interrupted || runs[0].ExitCode != exitSignal {
+		t.Errorf("history = %+v, want one interrupted run", runs)
 	}
 }
 

@@ -141,6 +141,11 @@ func MarkBlocked(id, reason string) error {
 	})
 }
 
+func CancelRequested(id string) bool {
+	dir, err := trackedDir(id)
+	return err == nil && cancelRequested(dir)
+}
+
 // CancelGrace is how long a cancelled job may take to stop by itself.
 func CancelGrace(id string) time.Duration {
 	dir, err := trackedDir(id)

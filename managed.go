@@ -229,6 +229,9 @@ func (l *localRun) start(held string) result {
 	if r.stopped && errors.Is(context.Cause(ctx), errExpired) {
 		r.code, l.rec.TimedOut = exitExpired, true
 	}
+	if r.code == exitSignal && remote.CancelRequested(job.ID) {
+		r.stopped = true
+	}
 	return r
 }
 
