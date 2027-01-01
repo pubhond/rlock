@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -244,6 +245,62 @@ func TestShortRunKeepsItsPlace(t *testing.T) {
 	small.Release()
 	if got := []string{<-started, <-started}; !slices.Equal(got, []string{"big", "later"}) {
 		t.Errorf("order = %q", got)
+	}
+}
+
+func TestOnlySmallerRunsPassAShortOne(t *testing.T) {
+	t.Parallel()
+	run := func(name string, gb int64) lock.Info {
+		i := named(name)
+		i.MemBytes = gb << 30
+		return i
+	}
+	mustFinish := run("first", 4)
+	mustFinish.MustFinish = true
+	for name, tc := range map[string]struct {
+		queue []lock.Info
+		me    lock.Info
+		want  bool
+	}{
+		"smaller":                         {queue: []lock.Info{run("first", 4)}, me: run("me", 3), want: true},
+		"same size":                       {queue: []lock.Info{run("first", 4)}, me: run("me", 4)},
+		"larger":                          {queue: []lock.Info{run("first", 4)}, me: run("me", 5)},
+		"smaller than both":               {queue: []lock.Info{run("first", 4), run("second", 4)}, me: run("me", 3), want: true},
+		"smaller than the first only":     {queue: []lock.Info{run("first", 4), run("second", 3)}, me: run("me", 3)},
+		"behind one of unknown size":      {queue: []lock.Info{named("first")}, me: run("me", 4), want: true},
+		"behind one that must finish":     {queue: []lock.Info{mustFinish}, me: run("me", 4), want: true},
+		"smaller than one that waits too": {queue: []lock.Info{run("first", 4), run("second", 6)}, me: run("me", 3), want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			ctx, stop := context.WithCancel(t.Context())
+			var queue sync.WaitGroup
+			defer func() {
+				stop()
+				queue.Wait()
+			}()
+			for _, i := range tc.queue {
+				r, asked := open(t, root, "heavy"), make(chan struct{}, 1000)
+				r.Enough = func() lock.Reason { return lock.Reason{Kind: lock.WaitMemory, Text: "too little memory"} }
+				r.Leave = func(context.Context, lock.Place) bool {
+					select {
+					case asked <- struct{}{}:
+					default:
+					}
+					return false
+				}
+				queue.Go(func() { r.Acquire(ctx, i, nil) })
+				<-asked
+			}
+			lease, started := start(t, open(t, root, "heavy"), tc.me)
+			if started {
+				lease.Release()
+			}
+			if started != tc.want {
+				t.Errorf("started = %v, want %v", started, tc.want)
+			}
+		})
 	}
 }
 
