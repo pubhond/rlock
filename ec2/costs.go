@@ -5,8 +5,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"time"
+)
+
+const spotLookups = 20
+
+var (
+	spotZone = regexp.MustCompile(`^[a-z]{2,4}(-[a-z]{1,10}){1,2}-[0-9](-[a-z]{3}-[0-9])?[a-z]$`)
+	spotKind = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}\.[a-z0-9][a-z0-9-]{0,20}$`)
 )
 
 type ComputeCost struct {
@@ -51,8 +59,9 @@ func (c Config) TrackSpotCost(ctx context.Context, s *Status) {
 	}
 	cost := new(ComputeCost)
 	s.ReadySeconds = 0
+	asked := make(map[string]bool)
 	for _, period := range s.Periods {
-		if period.Start <= 0 || period.End < period.Start || period.Start < cost.AsOf || period.Boot == "" {
+		if period.Start <= 0 || period.End < period.Start || period.Start < cost.AsOf || period.Boot == "" || !spotZone.MatchString(period.Zone) || !spotKind.MatchString(period.Kind) {
 			cost.Partial = true
 			continue
 		}
@@ -65,7 +74,8 @@ func (c Config) TrackSpotCost(ctx context.Context, s *Status) {
 		if period.Boot == s.Boot {
 			s.ReadySeconds += seconds
 			rate = s.Hourly
-		} else if rate <= 0 {
+		} else if rate <= 0 && !asked[period.Boot] && len(asked) < spotLookups {
+			asked[period.Boot] = true
 			rate = c.spotRate(ctx, period)
 		}
 		if rate <= 0 {
@@ -89,7 +99,7 @@ func (c Config) TrackSpotCost(ctx context.Context, s *Status) {
 func (c Config) spotRate(ctx context.Context, period SpotPeriod) float64 {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	raw, err := c.aws(ctx, "ec2", "describe-spot-price-history", "--availability-zone", period.Zone, "--instance-types", period.Kind, "--product-descriptions", "Linux/UNIX", "--start-time", time.Unix(period.Start, 0).UTC().Format(time.RFC3339), "--query", "SpotPriceHistory[-1].SpotPrice")
+	raw, err := c.aws(ctx, "ec2", "describe-spot-price-history", "--availability-zone="+period.Zone, "--instance-types="+period.Kind, "--product-descriptions", "Linux/UNIX", "--start-time="+time.Unix(period.Start, 0).UTC().Format(time.RFC3339), "--query", "SpotPriceHistory[-1].SpotPrice")
 	var price string
 	if err != nil || json.Unmarshal(raw, &price) != nil {
 		return 0
