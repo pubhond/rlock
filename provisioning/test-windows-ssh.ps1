@@ -1,6 +1,20 @@
 $ErrorActionPreference = 'Stop'
 $key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForThisTestOnly mac'
 $defaults = '#Port 22', '#PasswordAuthentication yes', 'AuthorizedKeysFile .ssh/authorized_keys', 'Match Group administrators', '       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys'
+$other = 'S-1-5-21-1-2-3-1002'
+function whoami.exe { '"pc\someone","S-1-5-21-1-2-3-1001"' }
+function Get-Acl {
+  param($LiteralPath)
+  $set = $state.acls[(Split-Path $LiteralPath -Leaf)]
+  $owner = 'S-1-5-32-544'
+  $rules = @(@('S-1-5-18', 2032127), @('S-1-5-11', 1179817), @('S-1-3-0', 268435456), @($other, 2032127, 'Deny'))
+  if ($set.owner) { $owner = $set.owner }
+  if ($set.rule) { $rules += , $set.rule }
+  $all = foreach ($rule in $rules) { [pscustomobject]@{ IdentityReference = [pscustomobject]@{ Value = $rule[0] }; FileSystemRights = $rule[1]; AccessControlType = if ($rule[2]) { $rule[2] } else { 'Allow' } } }
+  [pscustomobject]@{ Sid = $owner; Rules = $all } |
+    Add-Member -PassThru ScriptMethod GetOwner { [pscustomobject]@{ Value = $this.Sid } } |
+    Add-Member -PassThru ScriptMethod GetAccessRules { $this.Rules }
+}
 function fltmc.exe { $global:LASTEXITCODE = $state.notAdmin }
 function icacls.exe { $state.log += "icacls $args"; $global:LASTEXITCODE = 0 }
 function wsl.exe { $state.sent = @($input); $global:LASTEXITCODE = 0 }
@@ -24,7 +38,7 @@ function Start-Service {
 function Reset([hashtable]$with = @{}) {
   $env:ProgramData = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
   $env:USERNAME = 'someone'
-  $global:state = @{ notAdmin = 0; refuses = 0; installed = $false; needsRestart = $false; running = $false; rules = @{ 'OpenSSH-Server-In-TCP' = 'on' }; log = @(); sent = @() }
+  $global:state = @{ notAdmin = 0; refuses = 0; installed = $false; needsRestart = $false; running = $false; rules = @{ 'OpenSSH-Server-In-TCP' = 'on' }; log = @(); sent = @(); acls = @{} }
   foreach ($k in $with.Keys) { $state[$k] = $with[$k] }
 }
 function Setup([string]$PublicKey = $key) { & ([scriptblock]::Create((Get-Content -Raw "$PSScriptRoot/windows-ssh.ps1"))) -ListenAddress 192.0.2.30 -ClientAddress 192.0.2.10 -PublicKey $PublicKey 6>$null }
@@ -54,6 +68,36 @@ Setup
 Same (Read-Settings) ($wanted + 'PasswordAuthentication yes' + 'AuthorizedKeysFile .ssh/authorized_keys' + $defaults[3..4]) 'settings of an existing install'
 Same (Read-Keys) @('ssh-ed25519 OTHER somebody', "restrict $key") 'keys of an existing install'
 if ($state.log -contains 'install') { throw 'installed the server again' }
+
+$planted = @{
+  'a folder of another account' = @{ ssh = @{ owner = $other } }
+  'settings of another account' = @{ sshd_config = @{ owner = $other } }
+  'a key file that users can write' = @{ administrators_authorized_keys = @{ rule = @('S-1-5-32-545', 2) } }
+  'a folder where everybody may add files' = @{ ssh = @{ rule = @('S-1-5-11', 1073741824) } }
+  'a host key that another may take over' = @{ 'ssh_host_ed25519_key.pub' = @{ rule = @($other, 524288) } }
+}
+foreach ($case in $planted.GetEnumerator()) {
+  Reset @{ installed = $true }
+  $null = New-Item -Type Directory -Force "$env:ProgramData/ssh"
+  $defaults | Set-Content "$env:ProgramData/ssh/sshd_config"
+  'ssh-ed25519 HOSTKEY host' | Set-Content "$env:ProgramData/ssh/ssh_host_ed25519_key.pub"
+  'ssh-ed25519 OTHER somebody' | Set-Content "$env:ProgramData/ssh/administrators_authorized_keys"
+  $state.acls = $case.Value
+  Fails { Setup } 'belongs to another account or others can change it'
+  Same (Read-Settings) $defaults "settings with $($case.Key)"
+  Same $state.running $false "server with $($case.Key)"
+  Same $state.rules['rlock-windows'] $null "rules with $($case.Key)"
+}
+Reset
+$null = New-Item -Type Directory -Force "$env:ProgramData/ssh"
+$state.acls = @{ ssh = @{ owner = $other } }
+Fails { Setup } 'belongs to another account or others can change it'
+Same $state.log @() 'work with a folder that was there first'
+Same (Test-Path "$env:ProgramData/ssh/sshd_config") $false 'a server started in that folder'
+Reset
+$state.acls = @{ sshd_config = @{ owner = $other } }
+Fails { Setup } 'belongs to another account or others can change it'
+Same (Read-Settings) $defaults 'settings that appeared with another owner'
 
 Reset @{ refuses = 1 }
 Fails { Setup } 'the old ones are back'
