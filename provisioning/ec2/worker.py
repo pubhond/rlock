@@ -185,6 +185,12 @@ def clean_compose(project, log):
             )
 
 
+def set_aside(work):
+    shutil.rmtree(work, ignore_errors=True)
+    if work.exists():
+        work.rename(work.with_name(f"left-{time.time_ns()}"))
+
+
 def run(batch, job, part, slot, cpus):
     output = batch / "results" / part
     output.mkdir(exist_ok=True)
@@ -196,8 +202,7 @@ def run(batch, job, part, slot, cpus):
     code = 125
     with (output / "run.log").open("ab", buffering=0) as log:
         try:
-            if work.exists():
-                shutil.rmtree(work)
+            set_aside(work)
             work.mkdir(parents=True)
             (work / "tmp").mkdir()
             (output / "started").touch()
