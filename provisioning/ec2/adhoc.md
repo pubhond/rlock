@@ -39,6 +39,7 @@ While the worker is up, a job of an approved project that waits for the `heavy` 
 
 - `rlock ec2 down` refuses while jobs run or wait there. `-force` cancels them. It also deletes a worker that does not answer or whose results cannot be fetched, and lists the jobs that are lost.
 - The snapshot holds downloads only: npm, Playwright browsers, Go modules, Docker images that were pulled, and the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint and agent-browser). A new worker installs those tools only if the snapshot lacks them or the versions in `tools.sh` changed. The disk it is made of never held project files. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
+- The system `python3` of a worker has `openpyxl`, for tests that read or write Excel files.
 - The log of the clean-up is `~/.local/state/rlock/ec2-cleanup.log`.
 
 ## Set it up once

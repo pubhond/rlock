@@ -73,7 +73,7 @@ echo 'tmpfs /run/rlock-work tmpfs rw,nosuid,nodev,mode=1777,size=38% 0 0' >>/etc
 mount /run/rlock-work
 install -d /etc/docker
 echo '{"data-root":"/home/rlock/.docker-data","log-driver":"local","features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
-apt-get install -y -qq docker.io docker-compose-v2 docker-buildx xvfb xz-utils
+apt-get install -y -qq docker.io docker-compose-v2 docker-buildx xvfb xz-utils python3-openpyxl
 usermod -aG docker rlock
 install -d /etc/systemd/system/docker.service.d
 printf '[Unit]\nRequiresMountsFor=/home/rlock\n' >/etc/systemd/system/docker.service.d/rlock.conf
