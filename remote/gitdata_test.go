@@ -23,7 +23,7 @@ func TestStagedCredentialsStayHere(t *testing.T) {
 	t.Setenv("PC", pc)
 	stub(t, map[string]string{"ssh": `while [ "$1" != pc ]; do shift; done; shift; cd "$PC" && HOME="$PC" exec sh -c "$*"`})
 	b := bundle{git: true, trees: []tree{{root: root, at: sourceDir}}}
-	if err := b.shipGit(t.Context(), "pc", sent, "/job"); err != nil {
+	if err := b.shipGit(t.Context(), "pc", sent, filepath.Join(pc, workspace(strings.Repeat("1", 32)))); err != nil {
 		t.Fatal(err)
 	}
 	stores, err := filepath.Glob(filepath.Join(pc, gitStores, "*"))
