@@ -32,8 +32,8 @@ One folder for public data that several projects or agents use. Turn it on with 
 
 - Each dataset has a folder and a `dataset.json` with what it is, its licence, sources, size and who added it. A new one needs `-about` and `-licence`.
 - Its state is `ready` only when every file of the last download is complete, else `downloading` or `incomplete`. Run the same download again to finish it.
-- A file that the library already has, from the same address, is not downloaded into another dataset. rlock says where it is.
-- Is the file already on that machine? Copy it into `<library>/<name>/` and run the download with its `sha256`. rlock then only checks and describes it.
+- A file that the library already has, from the same address, is not downloaded into another dataset. rlock says where it is. With `sha256=` or `size=` it counts only when it has those. An address with `?` counts only with its `sha256`, because the list keeps nothing behind `?`.
+- Is the file already on that machine? Copy it into `<library>/<name>/` and run the download with its `sha256`. rlock then only checks and describes it. Do the same after you replace a file in the library by hand: other datasets go by the checksum in `.rlock-downloads.txt`.
 
 ---
 

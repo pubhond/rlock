@@ -498,7 +498,7 @@ func defaultFolder(home, setting, project string) (string, error) {
 // already is not downloaded into it again.
 func placeDownloads(home string, order downloadOrder) (remote.Library, downloadOrder, []download.Result, error) {
 	lib, libErr := remote.OpenLibrary(home)
-	known := map[string]string{}
+	known := map[string][]download.Record{}
 	if libErr == nil {
 		known = lib.Known()
 	}
@@ -513,6 +513,17 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 		}
 		return lib.Local(at)
 	}
+	inLibrary := func(it download.Item) string {
+		if it.SHA256 == "" && strings.Contains(it.URL, "?") {
+			return ""
+		}
+		for _, r := range known[it.Address()] {
+			if (it.SHA256 == "" || it.SHA256 == r.SHA256) && (it.Size == 0 || it.Size == r.Size) {
+				return r.Name
+			}
+		}
+		return ""
+	}
 	if order.Dataset == nil {
 		var to string
 		switch {
@@ -526,7 +537,7 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 			}
 		}
 		for _, it := range order.Items {
-			if at := known[it.Address()]; at != "" && err == nil {
+			if at := inLibrary(it); at != "" && err == nil {
 				fmt.Fprintf(os.Stderr, "[rlock] %s is also in the dataset library, as %s.\n", it.Name, shown(at))
 			}
 		}
@@ -543,7 +554,7 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 		if it.Name == "dataset.json" {
 			return lib, order, nil, errors.New("the name dataset.json is taken by the library, so give the file another one")
 		}
-		at := known[it.Address()]
+		at := inLibrary(it)
 		if at != "" && !strings.HasPrefix(at, "/datasets/"+d.Name+"/") {
 			there = append(there, download.Result{Name: it.Name, Had: true, Note: "in the library as " + shown(at)})
 			continue

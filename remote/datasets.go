@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -210,15 +211,21 @@ func (l Library) write(d Dataset) error {
 	return os.Rename(file+".new", file)
 }
 
-// Known maps the address of every file in the library to where a job finds it.
-func (l Library) Known() map[string]string {
-	known := map[string]string{}
+// Known maps the address of every file in the library to its records.
+func (l Library) Known() map[string][]download.Record {
+	known := map[string][]download.Record{}
 	all, _ := l.List()
 	for _, d := range all {
 		dir := filepath.Join(l.Dir, d.Name)
+		last := map[string]download.Record{}
 		for _, r := range download.Records(dir) {
-			if info, err := os.Stat(filepath.Join(dir, r.Name)); err == nil && info.Size() == r.Size {
-				known[r.URL] = path.Join(inDatasets, d.Name, filepath.ToSlash(r.Name))
+			last[r.Name] = r
+		}
+		for _, name := range slices.Sorted(maps.Keys(last)) {
+			r := last[name]
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Size() == r.Size {
+				r.Name = path.Join(inDatasets, d.Name, filepath.ToSlash(name))
+				known[r.URL] = append(known[r.URL], r)
 			}
 		}
 	}
