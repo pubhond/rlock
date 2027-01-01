@@ -378,6 +378,7 @@ class CarriedTest(unittest.TestCase):
             {
                 "Changed": ["root/tmp/x/out", "src/edited", "src/new/file", "src/same"],
                 "Deleted": ["src/gone"],
+                "Unchecked": [],
                 "omitted": "",
             },
         )
@@ -410,6 +411,18 @@ class CarriedTest(unittest.TestCase):
                 self.assertEqual(changes["Changed"], [])
                 self.assertFalse((output / "returned").exists())
                 worker.shutil.rmtree(worker.JOBS / ("a" * 24))
+
+    def test_a_failed_check_for_ignored_files_is_reported(self):
+        files = {"src/.gitignore": "*.log\n"}
+        script = "echo 1 > ':(x'; echo 2 > a.log; echo 3 > b.txt"
+        output, _ = self.run_job(script, files)
+        changes = json.loads((output / "changes.json").read_text())
+        self.assertEqual(changes["Changed"], ["src/:(x", "src/b.txt"])
+        self.assertEqual(changes["Unchecked"], [])
+        worker.shutil.rmtree(worker.JOBS / ("a" * 24))
+        output, _ = self.run_job(f"{script}; rm -rf .git", files)
+        changes = json.loads((output / "changes.json").read_text())
+        self.assertEqual(changes["Unchecked"], ["src"])
 
     def test_other_jobs_return_nothing(self):
         output, code = self.run_job("echo 1 > a", {}, carried=False, cwd=".")

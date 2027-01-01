@@ -122,21 +122,23 @@ def manifest(home):
 
 def ignored(source, names):
     if not names:
-        return set()
+        return set(), True
     said = subprocess.run(
         ["git", "-C", source, "check-ignore", "-z", "--stdin"],
-        input="\0".join(names).encode(errors="surrogateescape"),
+        input="\0".join(f"./{name}" for name in names).encode(errors="surrogateescape"),
         capture_output=True,
         check=False,
     )
-    return set(filter(None, said.stdout.decode(errors="surrogateescape").split("\0")))
+    found = said.stdout.decode(errors="surrogateescape").split("\0")
+    return {name.removeprefix("./") for name in found if name}, said.returncode in (0, 1)
 
 
 def give_back(home, before, output):
     after = manifest(home)
     changed = [name for name in after if after[name] != before.get(name)]
     fresh = [n[4:] for n in changed if n not in before and n.startswith("src/")]
-    drop = {f"src/{name}" for name in ignored(home / "src", fresh)}
+    dropped, checked = ignored(home / "src", fresh)
+    drop = {f"src/{name}" for name in dropped}
     changed = sorted(name for name in changed if name not in drop)
     deleted = sorted(name for name in before if name not in after)
     omitted = ""
@@ -153,7 +155,12 @@ def give_back(home, before, output):
         shutil.copy2(home / name, target)
     write(
         output / "changes.json",
-        {"Changed": changed, "Deleted": deleted, "omitted": omitted},
+        {
+            "Changed": changed,
+            "Deleted": deleted,
+            "Unchecked": [] if checked else ["src"],
+            "omitted": omitted,
+        },
     )
 
 
