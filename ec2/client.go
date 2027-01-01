@@ -132,7 +132,11 @@ func (c Config) workerStatus(ctx context.Context) (Status, error) {
 	if err != nil {
 		return s, err
 	}
-	if err = json.Unmarshal(raw, &s); err != nil {
+	known := s
+	err = json.Unmarshal(raw, &s)
+	s.State, s.Market, s.InstanceType, s.Zone, s.Hourly, s.Interrupted = known.State, known.Market, known.InstanceType, known.Zone, known.Hourly, known.Interrupted
+	s.Name, s.Workers, s.Compute, s.ReadySeconds, s.Spend = "", nil, nil, 0, 0
+	if err != nil {
 		return s, err
 	}
 	if c.pod != nil && conn.started != nil {
