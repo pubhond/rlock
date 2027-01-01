@@ -29,24 +29,25 @@ mountFsTab=false
 enabled=false
 appendWindowsPath=false
 CONFIG
-if [ ! -x /opt/go/bin/go ]; then
-  archive=go1.27.5.linux-amd64.tar.gz
-  expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -er --arg file "$archive" '.[] | .files[] | select(.filename==$file) | .sha256')
-  curl -fsSL --retry 3 "https://go.dev/dl/$archive" -o "/tmp/$archive"
-  echo "$expected  /tmp/$archive" | sha256sum -c -
-  tar -xzf "/tmp/$archive" -C /opt
+go=1.27.5 gosum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+node=26.15.1 nodesum=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+work=$(mktemp -d)
+fetch() {
+  curl -fsSL --retry 3 "$1" -o "$2"
+  echo "$3  $2" | sha256sum -c -
+}
+if [[ $(head -n1 /opt/go/VERSION 2>/dev/null || true) != "go$go" ]]; then
+  fetch "https://go.dev/dl/go$go.linux-amd64.tar.gz" "$work/go.tar.gz" "$gosum"
+  rm -rf /opt/go
+  tar -xozf "$work/go.tar.gz" -C /opt
   ln -sf /opt/go/bin/go /usr/local/bin/go
   ln -sf /opt/go/bin/gofmt /usr/local/bin/gofmt
 fi
-if [[ $(node --version 2>/dev/null || true) != v26.* ]]; then
-  url=https://nodejs.org/dist/latest-v26.x
-  curl -fsSL "$url/SHASUMS256.txt" | grep ' linux-x64.tar.xz$\|-linux-x64.tar.xz$' > /tmp/node-checksum
-  read -r _ archive < /tmp/node-checksum
-  cd /tmp
-  curl -fsSL --retry 3 "$url/$archive" -o "$archive"
-  sha256sum -c /tmp/node-checksum
-  tar -xJf "$archive" --strip-components=1 -C /usr/local
+if [[ $(node --version 2>/dev/null || true) != "v$node" ]]; then
+  fetch "https://nodejs.org/dist/v$node/node-v$node-linux-x64.tar.xz" "$work/node.tar.xz" "$nodesum"
+  tar -xoJf "$work/node.tar.xz" --strip-components=1 -C /usr/local
 fi
+rm -rf "$work"
 go version
 node --version
 docker compose version

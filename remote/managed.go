@@ -56,9 +56,9 @@ func (j Job) Container(id string, args []string) (ContainerRun, error) {
 			c.Same = append(c.Same, at)
 		}
 	}
-	if objects := filepath.Join(home, gitCache, "objects"); isDir(objects) {
-		if _, err := os.Stat(filepath.Join(c.Workspace, ".git", "objects", "info", "alternates")); err == nil {
-			c.History = objects
+	if listed, err := os.ReadFile(filepath.Join(c.Workspace, ".git", "objects", "info", "alternates")); err == nil {
+		if c.History = ownObjects(home, strings.TrimSpace(string(listed))); c.History == "" {
+			fmt.Fprintln(os.Stderr, "[rlock] the Git history of this job cannot be used, so Git commands in the container fail. Update rlock on both machines to the same version.")
 		}
 	}
 	maps.Copy(c.Env, map[string]string{

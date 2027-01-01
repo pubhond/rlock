@@ -131,7 +131,7 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 			return 2, err
 		}
 	} else {
-		c.pod.mayCreate = true
+		c.pod.mayCreate, c.pod.newWork = true, true
 		if limit := time.Duration(c.pod.MaxHours * float64(time.Hour)); opt.Wait > limit {
 			fmt.Fprintf(os.Stderr, "[rlock] the pod stops %s after the last submission (max_hours), sooner than this batch gives up. What has not run by then runs when the pod is next started.\n", limit)
 		}

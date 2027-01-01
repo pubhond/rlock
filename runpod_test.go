@@ -23,7 +23,10 @@ type fakeRunPod struct {
 	cost    float64
 	name    any
 	stopAt  time.Time
+	hostKey string
 }
+
+const podKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyForThisTestOnly root@pod"
 
 func (f *fakeRunPod) pod() map[string]any {
 	answer := map[string]any{
@@ -69,6 +72,9 @@ func (f *fakeRunPod) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case f.status == "":
 		w.WriteHeader(http.StatusNotFound)
 		return
+	case strings.HasSuffix(r.URL.Path, "/exec"):
+		json.NewEncoder(w).Encode(map[string]any{"stdout": f.hostKey + "\n", "stderr": "", "exitCode": 0})
+		return
 	case r.Method == http.MethodDelete:
 		f.status = ""
 		w.WriteHeader(http.StatusNoContent)
@@ -87,9 +93,14 @@ func (f *fakeRunPod) seen() []string {
 	return append([]string(nil), f.calls...)
 }
 
-// The whole way of a batch to a pod and back, with the real worker script, rsync
-// and commands. Only RunPod and the network between are fake.
-func TestRunPodBatch(t *testing.T) {
+type podMachine struct {
+	bin, home, repo, box string
+	env                  []string
+	api                  *fakeRunPod
+}
+
+func newPodMachine(t *testing.T) podMachine {
+	t.Helper()
 	for _, tool := range []string{"python3", "rsync", "ssh-keygen", "flock", "git", "bash"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip("needs " + tool)
@@ -108,6 +119,7 @@ func TestRunPodBatch(t *testing.T) {
 	// Runs what would run on the pod here, with its folders inside box.
 	moved := fmt.Sprintf("sed -u -e 's|/usr/local/|%[1]s/usr/local/|g' -e 's|/workspace|%[1]s/workspace|g' -e 's|/tmp/rlock-work|%[1]s/work|g'", box)
 	ssh := fmt.Sprintf(`#!/bin/sh
+echo "$*" >> %[1]s/ssh.log
 while [ $# -gt 0 ]; do
   case "$1" in
     -F|-i|-p) shift 2 ;;
@@ -133,9 +145,9 @@ esac
 		exec.Command("pkill", "-f", box+"/usr/local/lib/rlock/worker.py").Run()
 	})
 
-	api := &fakeRunPod{cost: 0.5}
+	api := &fakeRunPod{cost: 0.5, hostKey: podKey}
 	server := httptest.NewServer(api)
-	defer server.Close()
+	t.Cleanup(server.Close)
 	writeConfig(t, home, "config.json", `{"targets":{"runpod":{"use_for":"training that needs a large GPU"}}}`)
 	settings, err := json.Marshal(map[string]any{"image": "image", "gpu": "GPU", "projects": []string{repo}})
 	if err != nil {
@@ -144,6 +156,14 @@ esac
 	writeConfig(t, home, "runpod.json", string(settings))
 
 	env := []string{"HOME=" + home, "PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH"), "RUNPOD_API_KEY=test-key", "RLOCK_RUNPOD_API=" + server.URL}
+	return podMachine{bin: bin, home: home, repo: repo, box: box, env: env, api: api}
+}
+
+// The whole way of a batch to a pod and back, with the real worker script, rsync
+// and commands. Only RunPod and the network between are fake.
+func TestRunPodBatch(t *testing.T) {
+	m := newPodMachine(t)
+	bin, home, repo, box, env, api := m.bin, m.home, m.repo, m.box, m.env, m.api
 	run := func(args ...string) (string, string, int) {
 		cmd := exec.Command(bin, args...)
 		var out, errs strings.Builder
@@ -199,9 +219,42 @@ esac
 	if len(api.created) != 1 || api.created[0]["stopAt"] == nil || api.created[0]["env"].(map[string]any)["PUBLIC_KEY"] == "" {
 		t.Errorf("created %v", api.created)
 	}
-	if calls := strings.Join(api.seen(), ", "); calls != "POST /pods, PATCH /pods/pod1" {
+	if calls := strings.Join(api.seen(), ", "); calls != "POST /pods, POST /pods/pod1/exec, PATCH /pods/pod1" {
 		t.Errorf("calls %q", calls)
 	}
+	sshLog := func() string {
+		data, err := os.ReadFile(filepath.Join(box, "ssh.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if log := sshLog(); !strings.Contains(log, "StrictHostKeyChecking=yes") || strings.Contains(log, "accept-new") {
+		t.Errorf("the host key of the pod is not checked: %s", log)
+	}
+	hosts, _ := filepath.Glob(filepath.Join(home, ".config/rlock/runpod/hosts/pod1-*"))
+	if len(hosts) != 1 {
+		t.Fatalf("known hosts files %v", hosts)
+	}
+	if known, _ := os.ReadFile(hosts[0]); string(known) != "pod1 "+strings.TrimSuffix(podKey, " root@pod")+"\n" {
+		t.Errorf("known hosts %q", known)
+	}
+	if err := os.Remove(hosts[0]); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	api.hostKey = "@cert-authority * nothing"
+	api.mu.Unlock()
+	dialled := sshLog()
+	if _, errs, code := run("job", "logs", first); code == 0 || !strings.Contains(errs, "host key") {
+		t.Errorf("logs of a pod without a known host key = %d: %s", code, errs)
+	}
+	if after := sshLog(); after != dialled {
+		t.Errorf("it connected all the same: %s", after[len(dialled):])
+	}
+	api.mu.Lock()
+	api.hostKey = podKey
+	api.mu.Unlock()
 	if out, _ := must("job", "logs", first); !strings.Contains(out, "hi a") || !strings.Contains(out, "hi b") {
 		t.Errorf("logs %q", out)
 	}
@@ -344,8 +397,8 @@ func TestRunPodWakesOnlyWhenStarted(t *testing.T) {
 		"runpod cancel":      {"EXITED", []string{"runpod", "cancel", id}, true, ""},
 		"runpod collect":     {"EXITED", []string{"runpod", "collect", id}, true, ""},
 		"after an error":     {"ERROR", []string{"runpod", "cancel", id}, true, ""},
-		"runpod start":       {"EXITED", []string{"runpod", "start"}, false, "POST /pods/pod1/action start, PATCH /pods/pod1"},
-		"cancel on a pod up": {"RUNNING", []string{"job", "cancel", id}, false, ""},
+		"runpod start":       {"EXITED", []string{"runpod", "start"}, false, "POST /pods/pod1/action start, POST /pods/pod1/exec, PATCH /pods/pod1"},
+		"cancel on a pod up": {"RUNNING", []string{"job", "cancel", id}, false, "POST /pods/pod1/exec"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -359,7 +412,7 @@ func TestRunPodWakesOnlyWhenStarted(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(tools, "ssh"), []byte("#!/bin/sh\necho '{\"done\":true}'\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			api := &fakeRunPod{cost: 0.5, status: tc.status, stopAt: time.Now().Add(10 * time.Minute)}
+			api := &fakeRunPod{cost: 0.5, hostKey: podKey, status: tc.status, stopAt: time.Now().Add(10 * time.Minute)}
 			server := httptest.NewServer(api)
 			t.Cleanup(server.Close)
 			settings, err := json.Marshal(map[string]any{"image": "image", "gpu": "GPU", "projects": []string{home}})
@@ -386,5 +439,54 @@ func TestRunPodWakesOnlyWhenStarted(t *testing.T) {
 				t.Errorf("calls %q, want %q", calls, tc.calls)
 			}
 		})
+	}
+}
+
+func TestRunPodVolumeSharedBefore(t *testing.T) {
+	m := newPodMachine(t)
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command(m.bin, args...)
+		var errs strings.Builder
+		cmd.Dir, cmd.Env, cmd.Stderr = m.repo, m.env, &errs
+		out, err := cmd.Output()
+		if err != nil {
+			err = fmt.Errorf("rlock %v: %w: %s", args, err, errs.String())
+		}
+		return strings.TrimSpace(string(out)), err
+	}
+	id, err := run("run", "-target", "runpod", "-detach", "--", "sleep", "600")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(m.box, "workspace/rlock/rlock-0a0a0a0a/queue"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("run", "-target", "runpod", "-detach", "--", "true"); err == nil || !strings.Contains(err.Error(), "another machine") {
+		t.Errorf("new work = %v", err)
+	}
+	for _, args := range [][]string{{"runpod", "start"}, {"job", "cancel", id}, {"runpod", "collect", id}} {
+		if _, err := run(args...); err != nil && (strings.Contains(err.Error(), "another machine") || args[1] != "collect") {
+			t.Error(err)
+		}
+	}
+}
+
+func TestRunPodSharedVolume(t *testing.T) {
+	m := newPodMachine(t)
+	other := filepath.Join(m.box, "workspace/rlock/rlock-0a0a0a0a/queue")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(m.bin, "run", "-target", "runpod", "-detach", "--", "true")
+	var errs strings.Builder
+	cmd.Dir, cmd.Env, cmd.Stderr = m.repo, m.env, &errs
+	if err := cmd.Run(); err == nil || !strings.Contains(errs.String(), "another machine") {
+		t.Errorf("a volume with the queue of another machine: %v: %s", err, errs.String())
+	}
+	if queues, _ := filepath.Glob(filepath.Join(m.box, "workspace/rlock/*/queue")); len(queues) != 1 {
+		t.Errorf("queues %v", queues)
+	}
+	if calls := strings.Join(m.api.seen(), ", "); !strings.HasSuffix(calls, "DELETE /pods/pod1") {
+		t.Errorf("calls %q", calls)
 	}
 }

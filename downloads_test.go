@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/pubhond/rlock/download"
 	"github.com/pubhond/rlock/lock"
+	"github.com/pubhond/rlock/remote"
 )
 
 func TestDownloadsTakeTurns(t *testing.T) {
@@ -186,5 +190,89 @@ func TestLostDownloadGivesUp(t *testing.T) {
 	code := droppedDownload(t, t.TempDir(), func(string) {}, func(context.Context, *lock.Resource) bool { return false })
 	if code != 1 {
 		t.Errorf("exit code %d, want 1", code)
+	}
+}
+
+func TestLibraryHitNeedsTheFileAskedFor(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("RLOCK_CONFIG", "")
+	writeConfig(t, home, "config.json", `{"features": {"downloads": true, "datasets": true}, "datasets_dir": "~/sets"}`)
+	set := filepath.Join(home, "sets", "first")
+	if err := os.MkdirAll(set, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	have, old := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	record := old + "  4  x.bin  https://a.example/x.bin\n" + have + "  4  x.bin  https://a.example/x.bin\n"
+	for name, content := range map[string]string{"x.bin": "data", ".rlock-downloads.txt": record, "dataset.json": `{"about":"a","licence":"CC0"}`} {
+		if err := os.WriteFile(filepath.Join(set, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		query, sum string
+		size       int64
+		had        bool
+	}{
+		"the same address":                 {had: true},
+		"the checksum of the record":       {sum: have, had: true},
+		"checksum and size":                {sum: have, size: 4, had: true},
+		"another checksum":                 {sum: strings.Repeat("c", 64)},
+		"the checksum of an earlier file":  {sum: old},
+		"another size":                     {size: 5},
+		"another size, right checksum":     {sum: have, size: 5},
+		"a query, which is not recorded":   {query: "?file=other"},
+		"a query with the right checksum":  {query: "?key=secret", sum: have, had: true},
+		"a query with another checksum":    {query: "?key=secret", sum: old},
+		"a query with only the right size": {query: "?file=other", size: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			item := download.Item{URL: "https://a.example/x.bin" + tc.query, Name: "x.bin", SHA256: tc.sum, Size: tc.size}
+			order := downloadOrder{Dataset: &remote.Dataset{Name: "second", About: "a", Licence: "CC0"}, Items: []download.Item{item}}
+			_, placed, there, err := placeDownloads(home, order)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if had := len(there) == 1 && len(placed.Items) == 0; had != tc.had {
+				t.Errorf("in the library = %v, want %v: %+v", had, tc.had, there)
+			}
+		})
+	}
+}
+
+func TestReceiveStaysInTheCache(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("data")) }))
+	defer server.Close()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("RLOCK_CONFIG", "")
+	for _, dir := range []string{".config/rlock", "cache", "outside"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfig(t, home, "worker.json", `{"*": {"RLOCK_CACHE_data": "~/cache"}}`)
+	if err := os.Symlink(filepath.Join(home, "outside"), filepath.Join(home, "cache", "set")); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		to   string
+		fail bool
+	}{
+		"a folder of the cache":   {to: "data/other"},
+		"the cache itself":        {to: "data"},
+		"a link out of the cache": {to: "data/set", fail: true},
+		"a folder below the link": {to: "data/set/more", fail: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			order := downloadOrder{To: tc.to, Parallel: 1, Project: "p", Items: []download.Item{{URL: server.URL + "/a.bin", Name: "a.bin"}}}
+			err := receive(t.Context(), home, order, func(downloadEvent) {})
+			if (err != nil) != tc.fail {
+				t.Errorf("receive = %v, want an error: %v", err, tc.fail)
+			}
+			if entries, _ := os.ReadDir(filepath.Join(home, "outside")); len(entries) != 0 {
+				t.Errorf("%d files are outside the cache", len(entries))
+			}
+		})
 	}
 }
