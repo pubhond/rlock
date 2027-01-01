@@ -606,7 +606,7 @@ func runCmd(args []string, worker *workerRun, detached *workerRun) (code int) {
 		}
 	}
 	if outermost {
-		moves := &mover{args: cmdArgs, cwd: cwd, command: display, project: rec.Project, worktree: rec.Worktree, reads: job.me.Reads}
+		moves := &mover{args: cmdArgs, cwd: cwd, command: display, project: rec.Project, worktree: rec.Worktree, reads: job.me.Reads, noPorts: said.noPorts}
 		moves.stays = whyHere(asked, name, *alone, *mustFinish, opts.Detach || detached != nil, job.managed != nil)
 		moves.need = needOnEC2(said, cores, coresBasis > 0, &job, match.UsesBrowser(display, rec.Steps))
 		job.moves, res.Leave = moves, moves.ask

@@ -45,6 +45,8 @@ type site struct {
 
 const roomy = `{"carries":true,"draining":false,"slots":4,"running":0,"queued":0,"cores":32,"reserved_cores":0,"memory_mb":65536,"reserved_mb":0,"used_mb":2000,"resources":[]}`
 
+var portsTaken = strings.Replace(roomy, `"resources":[]`, `"resources":["host-ports"]`, 1)
+
 func newSite(t *testing.T) *site {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -286,18 +288,19 @@ func TestWhatStays(t *testing.T) {
 		config  map[string]string
 		want    string
 	}{
-		"-target here":       {args: []string{"-target", "here"}, want: "-target here"},
-		"-target mac":        {args: []string{"-target", "mac"}, want: "-target mac"},
-		"-alone":             {args: []string{"-alone"}, want: "-alone"},
-		"-must-finish":       {args: []string{"-must-finish"}, want: "-must-finish"},
-		"-resource":          {args: []string{"-resource", "db"}, want: "-resource"},
-		"a missing program":  {command: []string{"--", "sh", "-c", "echo 1; git status --short | head -1"}, want: "git"},
-		"no room":            {files: map[string]string{"status": strings.Replace(roomy, `"running":0`, `"running":4`, 1)}, want: "no room"},
-		"an older worker":    {files: map[string]string{"status": `{"slots":4,"cores":32,"memory_mb":65536}`}, want: "older rlock"},
-		"reads history":      {command: []string{"--", "sh", "-c", "git log -1"}, want: "Git history"},
-		"switched off":       {config: map[string]string{"config.json": `{"targets":{"pc":{"allow":false},"ec2":{"allow":false}}}`}, want: "is off"},
-		"uploads that fail":  {files: map[string]string{"no-upload": ""}, want: "failed"},
-		"without a checkout": {config: map[string]string{"remote.json": `{"host":"pc","projects":{}}`}, want: "remote.json"},
+		"-target here":          {args: []string{"-target", "here"}, want: "-target here"},
+		"-target mac":           {args: []string{"-target", "mac"}, want: "-target mac"},
+		"-alone":                {args: []string{"-alone"}, want: "-alone"},
+		"-must-finish":          {args: []string{"-must-finish"}, want: "-must-finish"},
+		"-resource":             {args: []string{"-resource", "db"}, want: "-resource"},
+		"a missing program":     {command: []string{"--", "sh", "-c", "echo 1; git status --short | head -1"}, want: "git"},
+		"no room":               {files: map[string]string{"status": strings.Replace(roomy, `"running":0`, `"running":4`, 1)}, want: "job slots"},
+		"Docker beside another": {command: []string{"--", "sh", "-c", ": docker; echo ran here"}, files: map[string]string{"status": portsTaken}, want: "ports=none"},
+		"an older worker":       {files: map[string]string{"status": `{"slots":4,"cores":32,"memory_mb":65536}`}, want: "older rlock"},
+		"reads history":         {command: []string{"--", "sh", "-c", "git log -1"}, want: "Git history"},
+		"switched off":          {config: map[string]string{"config.json": `{"targets":{"pc":{"allow":false},"ec2":{"allow":false}}}`}, want: "is off"},
+		"uploads that fail":     {files: map[string]string{"no-upload": ""}, want: "failed"},
+		"without a checkout":    {config: map[string]string{"remote.json": `{"host":"pc","projects":{}}`}, want: "remote.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -357,6 +360,18 @@ func TestLostWorkerQueuesAgain(t *testing.T) {
 	}
 }
 
+func TestDockerWithoutPortsMoves(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	release := s.hold()
+	defer release()
+	s.write(s.stub, map[string]string{"status": portsTaken, "follow": "echo ran there"})
+	c := s.run("-needs", "ports=none", "--", "sh", "-c", ": docker; echo ran here")
+	if code := s.ends(c); code != 0 || c.out.String() != "ran there\n" {
+		t.Errorf("exit code %d, output = %q\n%s", code, c.out.String(), c.err.String())
+	}
+}
+
 func TestOnlyOneMoves(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
@@ -379,7 +394,7 @@ func TestOnlyOneMoves(t *testing.T) {
 	second := linked.run("--", "sh", "-c", "echo ran here; exit 0")
 	s.until("one moved, and one found no room", func() bool {
 		q := s.queue()
-		return slices.Contains(s.calls(), "follow") && len(q) == 1 && strings.Contains(q[0].Stays, "no room")
+		return slices.Contains(s.calls(), "follow") && len(q) == 1 && strings.Contains(q[0].Stays, "job slots")
 	})
 	release()
 	s.until("the other one ran here", func() bool { return len(s.history()) == 1 })
