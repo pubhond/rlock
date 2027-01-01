@@ -430,14 +430,24 @@ class FullDiskTest(unittest.TestCase):
     def test_an_idle_worker_without_room_drops_every_build_result(self):
         self.build("used-a", 0)
         self.free = 1024**3
-        with patch.object(worker, "docker") as docker:
+        answers = {"ps": ["one", "two"]}
+        with patch.object(
+            worker, "docker", side_effect=lambda *args: answers.get(args[0], [])
+        ) as docker:
             with patch.object(worker.shutil, "which", return_value="docker"):
                 worker.make_room({"running": 1})
                 self.assertEqual(self.left(), ["used-a"])
                 docker.assert_not_called()
                 worker.make_room({})
         self.assertEqual(self.left(), [])
-        docker.assert_called_once_with("system", "prune", "-f", "--volumes")
+        self.assertEqual(
+            [call.args for call in docker.call_args_list],
+            [
+                ("ps", "-aq"),
+                ("rm", "-f", "-v", "one", "two"),
+                ("system", "prune", "-f", "--volumes"),
+            ],
+        )
 
     def test_jobs_wait_for_room_only_while_others_run(self):
         self.free = 1024**3

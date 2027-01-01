@@ -90,6 +90,8 @@ def make_room(active):
             free += size
     if idle and shutil.which("docker"):
         with contextlib.suppress(OSError, subprocess.SubprocessError):
+            if left := docker("ps", "-aq"):
+                docker("rm", "-f", "-v", *left)
             docker("system", "prune", "-f", "--volumes")
     full[last] = time.time()
 
