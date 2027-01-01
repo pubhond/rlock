@@ -61,7 +61,7 @@ func UserData(o BootOptions) ([]byte, error) {
 	script := ec2scripts.Bootstrap
 	for _, part := range []struct{ name, value string }{
 		{"WATCH", ec2scripts.Watch},
-		{"WORKER", ec2scripts.Worker},
+		{"WORKER", comments.ReplaceAllString(ec2scripts.Worker, "")},
 		{"TOOLS", ec2scripts.Tools},
 		{"BROWSERS", provisioning.Browsers},
 		{"KEY", key},
@@ -72,7 +72,6 @@ func UserData(o BootOptions) ([]byte, error) {
 	} {
 		script = strings.ReplaceAll(script, "@"+part.name+"@", part.value)
 	}
-	script = comments.ReplaceAllString(script, "")
 	var b bytes.Buffer
 	w, err := gzip.NewWriterLevel(&b, gzip.BestCompression)
 	if err != nil {

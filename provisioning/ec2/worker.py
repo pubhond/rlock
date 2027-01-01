@@ -664,10 +664,14 @@ def drain(force=False):
             ):
                 raise Refused("the worker is receiving an upload")
         marker.write_text(boot_id())
+    cancelled = []
     for key in unfinished:
-        with contextlib.suppress(Refused):
+        try:
             cancel(key)
-    return {"batches": done, "cancelled": unfinished}
+            cancelled.append(key)
+        except Refused:
+            done.append(key)
+    return {"batches": done, "cancelled": cancelled}
 
 
 def docker(*args):

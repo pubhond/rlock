@@ -764,6 +764,13 @@ class RemovalTest(unittest.TestCase):
             )
         called.assert_called_once()
 
+    def test_a_job_that_ends_during_a_forced_drain_has_results(self):
+        self.batch("b" * 24, False)
+        with patch.object(worker, "cancel", side_effect=worker.Refused("finished")):
+            self.assertEqual(
+                worker.drain(force=True), {"batches": ["b" * 24], "cancelled": []}
+            )
+
     def test_the_marker_outlives_a_restart_but_not_a_reboot(self):
         worker.drain()
         worker.forget_drain()

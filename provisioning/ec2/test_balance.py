@@ -1,7 +1,5 @@
 import hashlib
-import io
 import json
-import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -149,7 +147,7 @@ class BalanceTest(unittest.TestCase):
     def test_only_work_that_was_sent_from_here(self):
         for name, job, sent in [
             ("no record", {}, None),
-            ("another command", {"args": ["sh", "-c", "x"]}, self.sent),
+            ("a damaged record", {}, {"root": None}),
             ("another project", {}, dict(self.sent, root="/elsewhere")),
             ("another part", {"parts": ["one", "two", "three", "five"]}, self.sent),
         ]:
@@ -166,21 +164,6 @@ class BalanceTest(unittest.TestCase):
         settings = {"legacy": [self.key]}
         task = balance.plan(states, self.peers, settings, self.routes)
         self.assertEqual(task["parts"], ["three", "four"])
-
-    def test_the_command_that_arrives_must_be_the_one_that_was_sent(self):
-        task = self.choose()
-        move.write(self.src / "job.json", dict(self.job, args=["sh", "-c", "x"]))
-        (self.src / "src").mkdir()
-        archive = io.BytesIO()
-        with tarfile.open(mode="w:gz", fileobj=archive) as tar:
-            for name in ("job.json", "src"):
-                tar.add(self.src / name, arcname=name)
-        archive.seek(0)
-        with (
-            patch.object(move.sys, "stdin", io.TextIOWrapper(archive)),
-            self.assertRaisesRegex(ValueError, "manifest mismatch"),
-        ):
-            move.receive(self.root / "a", self.stage, self.dst, task)
 
     def test_release_refuses_unmarked_running_work(self):
         task = self.choose()

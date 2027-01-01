@@ -66,15 +66,10 @@ def finish(peers, journal):
 def submitted(records, key, job):
     try:
         record = read(records / (key + ".json"))
-    except FileNotFoundError:
-        return None
-    if (
-        job["snapshot"] != hashlib.sha256(record["root"].encode()).hexdigest()[:24]
-        or " ".join(job["args"]) != record["command"]
-        or not set(job["parts"]) <= set(record["parts"])
-    ):
-        return None
-    return record
+        root = hashlib.sha256(record["root"].encode()).hexdigest()[:24]
+        return job["snapshot"] == root and set(job["parts"]) <= set(record["parts"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def plan(states, peers, settings, routes):
@@ -92,8 +87,8 @@ def plan(states, peers, settings, routes):
                 legacy = key in settings.get("legacy", [])
                 if not (job.get("movable") or legacy) or job.get("resource"):
                     continue
-                record = submitted(routes.parent.parent / "batches", key, job)
-                if not (record or legacy):
+                sent = submitted(routes.parent.parent / "batches", key, job)
+                if not (sent or legacy):
                     continue
                 if any(
                     job["snapshot"] not in (peers[n]["projects"] or [])
@@ -134,7 +129,6 @@ def plan(states, peers, settings, routes):
                     "parts": parts,
                     "snapshot": job["snapshot"],
                     "legacy": legacy,
-                    "command": record and record["command"],
                     "route": route,
                 }
     return None

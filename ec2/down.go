@@ -290,6 +290,7 @@ func (m Manager) retire(ctx context.Context, c Config, s *state, force, discard 
 		}
 		s.Volume = cmp.Or(s.Volume, vm.disk(blankDisk))
 		conn := c.reach(vm.PublicIpAddress)
+		s.Problem = ""
 		err = m.empty(ctx, c, s, conn, force, discard)
 		if err == nil {
 			err = m.seal(ctx, c, s, conn)
@@ -317,7 +318,7 @@ func (m Manager) empty(ctx context.Context, c Config, s *state, conn connection,
 	if force || discard || m.Now().After(s.Until) {
 		words = append(words, "force")
 	}
-	var answer struct{ Batches, Cancelled []string }
+	var batches []string
 	limited, cancel := context.WithTimeout(ctx, m.patience())
 	defer cancel()
 	for deadline := time.Now().Add(cancelLimit); ; {
@@ -329,9 +330,11 @@ func (m Manager) empty(ctx context.Context, c Config, s *state, conn connection,
 		if err != nil {
 			return fmt.Errorf("%w: %w", errNoAnswer, err)
 		}
-		if err := json.Unmarshal(data, &answer); err != nil {
-			return fmt.Errorf("invalid answer to drain: %w", err)
+		var answer struct{ Batches, Cancelled []string }
+		if err := json.Unmarshal(data, &answer); err != nil || answer.Batches == nil || answer.Cancelled == nil {
+			return errors.Join(errors.New("invalid answer to drain"), err)
 		}
+		batches = answer.Batches
 		for _, id := range answer.Cancelled {
 			if !slices.Contains(s.Cancelled, id) {
 				s.Cancelled = append(s.Cancelled, id)
@@ -349,7 +352,7 @@ func (m Manager) empty(ctx context.Context, c Config, s *state, conn connection,
 		}
 	}
 	var failed error
-	for _, id := range answer.Batches {
+	for _, id := range batches {
 		if id == s.Test || slices.Contains(s.Cancelled, id) || !IsBatch(id) {
 			continue
 		}
@@ -357,7 +360,7 @@ func (m Manager) empty(ctx context.Context, c Config, s *state, conn connection,
 			failed = errors.Join(failed, fmt.Errorf("the results of batch %s could not be collected: %w", id, err))
 		}
 	}
-	if failed != nil && !discard && !m.Now().After(s.Until) && (!force || limited.Err() != nil) {
+	if failed != nil && !discard && !m.Now().After(s.Until) {
 		return failed
 	}
 	if failed != nil {
@@ -501,12 +504,13 @@ func (m Manager) awaitSnapshot(ctx context.Context, c Config, s *state) error {
 }
 
 func (m Manager) finish(ctx context.Context, c Config, s *state) error {
-	if err := m.save(s); err != nil {
-		return err
-	}
+	unsaved := m.save(s)
 	left, err := m.sweep(ctx, c)
 	if err != nil || len(left) > 0 {
-		return errors.Join(fmt.Errorf("still in AWS: %v", left), err)
+		return errors.Join(fmt.Errorf("still in AWS: %v", left), err, unsaved)
+	}
+	if unsaved != nil {
+		return unsaved
 	}
 	all, err := c.inventory(ctx)
 	if err != nil {

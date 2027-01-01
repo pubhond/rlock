@@ -204,3 +204,92 @@ func TestTidySignedOutAndNotObeyed(t *testing.T) {
 		})
 	}
 }
+
+func TestResultsThatCannotBeCopied(t *testing.T) {
+	for name, tc := range map[string]struct {
+		world map[string]any
+		rsync string
+		after time.Duration
+		goes  bool
+	}{
+		"copy fails in the last minutes":      {rsync: "#!/bin/sh\nexit 12\n", after: lastCalls},
+		"exit code fails in the last minutes": {world: map[string]any{"fail": map[string]string{"ssh cat": "Connection reset"}}, after: lastCalls},
+		"copy fails past the limit":           {rsync: "#!/bin/sh\nexit 12\n", after: pastLimit, goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRunning(t, nil)
+			w.job(jobA, 0)
+			w.set(tc.world)
+			if tc.rsync != "" {
+				writeFiles(t, w.dir, map[string]string{"bin/rsync": tc.rsync})
+			}
+			w.now = w.now.Add(tc.after)
+			err := w.bounded(w.manager.Tidy)
+			if gone := w.cloud().calls("terminate-instances") != 0; gone != tc.goes || (err == nil) != tc.goes {
+				t.Errorf("deleted = %v, error = %v", gone, err)
+			}
+		})
+	}
+}
+
+func TestAnAnswerWithoutBatches(t *testing.T) {
+	for _, answer := range []string{"{}", "null", `{"cancelled":[]}`} {
+		t.Run(answer, func(t *testing.T) {
+			w := newStubborn(t, map[string]any{"say": map[string]string{"drain": answer}})
+			w.now = w.now.Add(time.Hour)
+			if err := w.bounded(func(ctx context.Context) error { return w.manager.Down(ctx, false) }); err == nil {
+				t.Error("expected an error")
+			}
+			w.kept()
+		})
+	}
+}
+
+func TestTheEndWithoutRoomForTheState(t *testing.T) {
+	for name, down := range map[string]bool{"tidy": false, "down -force": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newStubborn(t, nil)
+			w.now = w.now.Add(pastLimit)
+			dir := filepath.Join(w.dir, "config", "ec2")
+			if err := os.Chmod(dir, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(dir, 0700) })
+			if f, err := os.CreateTemp(dir, ""); err == nil {
+				f.Close()
+				t.Skip("this user can write everywhere")
+			}
+			err := w.bounded(func(ctx context.Context) error {
+				if down {
+					return w.manager.Down(ctx, true)
+				}
+				return w.manager.Tidy(ctx)
+			})
+			if err == nil || w.cloud().calls("terminate-instances") == 0 {
+				t.Errorf("error = %v, and the worker was asked to end %d times", err, w.cloud().calls("terminate-instances"))
+			}
+		})
+	}
+}
+
+func TestAnAnswerThatIsTooLong(t *testing.T) {
+	w := newStubborn(t, nil)
+	writeFiles(t, w.dir, map[string]string{"bin/ssh": "#!/bin/sh\nhead -c 20000000 /dev/zero\n"})
+	w.now = w.now.Add(time.Hour)
+	if err := w.bounded(func(ctx context.Context) error { return w.manager.Down(ctx, false) }); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("error = %v", err)
+	}
+	w.kept()
+}
+
+func TestABusyWorkerPastTheLimit(t *testing.T) {
+	w := newStubborn(t, nil)
+	w.now = w.now.Add(pastLimit)
+	if err := w.bounded(func(ctx context.Context) error { return w.manager.Down(ctx, false) }); err != nil {
+		t.Fatal(err)
+	}
+	w.clean()
+	if _, _, ok := w.record(jobA); !ok {
+		t.Error("the results of the finished job were not collected")
+	}
+}
