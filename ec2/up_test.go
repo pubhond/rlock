@@ -152,6 +152,51 @@ func TestUpSnapshot(t *testing.T) {
 	}
 }
 
+func TestUpPicksTheProcessor(t *testing.T) {
+	made := func(id, arch string) map[string]any {
+		tags := []map[string]string{{"Key": "ManagedBy", "Value": "rlock"}, {"Key": "RlockAdhoc", "Value": "yes"}}
+		if arch != "" {
+			tags = append(tags, map[string]string{"Key": "RlockArch", "Value": arch})
+		}
+		return map[string]any{"SnapshotId": id, "State": "completed", "StartTime": "2026-12-0" + id[len(id)-1:] + "T00:00:00Z", "Tags": tags}
+	}
+	old, x86, arm := made("snap-00000001", ""), made("snap-00000002", "x86_64"), made("snap-00000003", "arm64")
+	price := func(kind, zone, usd string) map[string]string {
+		return map[string]string{"AvailabilityZone": zone, "InstanceType": kind, "SpotPrice": usd}
+	}
+	cheapARM := []map[string]string{price("c7i.8xlarge", "us-east-1a", "0.6"), price("c8g.8xlarge", "us-east-1d", "0.4")}
+	for name, tc := range map[string]struct {
+		snapshots   map[string]any
+		prices      []map[string]string
+		fail        map[string]string
+		image, disk string
+	}{
+		"arm64":                       {prices: cheapARM, snapshots: map[string]any{"snap-00000003": arm, "snap-00000002": x86}, image: "ami-0000000000000arm6", disk: "snap-00000003"},
+		"arm64 without a snapshot":    {prices: cheapARM, snapshots: map[string]any{"snap-00000001": old, "snap-00000002": x86}, image: "ami-0000000000000arm6"},
+		"x86_64 after a full arm64":   {prices: cheapARM, snapshots: map[string]any{"snap-00000002": x86, "snap-00000003": arm}, fail: map[string]string{"run-instances subnet-d": "InsufficientInstanceCapacity"}, image: "ami-0123456789abcdef0", disk: "snap-00000002"},
+		"x86_64 with an old snapshot": {prices: cheapARM[:1], snapshots: map[string]any{"snap-00000001": old, "snap-00000003": arm}, image: "ami-0123456789abcdef0", disk: "snap-00000001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, map[string]any{"snapshots": tc.snapshots, "prices": tc.prices, "fail": tc.fail})
+			settings := strings.NewReplacer(`"ami-0123456789abcdef0"`, bothImages, "c7a.8xlarge", "c8g.8xlarge").Replace(testSettings)
+			writeFiles(t, w.dir, map[string]string{"config/ec2-adhoc.json": settings})
+			w.up()
+			c := w.cloud()
+			disk := ""
+			for _, d := range c.Volumes {
+				disk += d.Device.Ebs.SnapshotId
+			}
+			fresh := "[[ no == yes ]]"
+			if tc.disk == "" {
+				fresh = "[[ yes == yes ]]"
+			}
+			if got := c.Launched.Flags["image-id"]; !slices.Equal(got, []string{tc.image}) || disk != tc.disk || !strings.Contains(startScript(t, c), fresh) {
+				t.Errorf("image %v, snapshot %q, want %s, %q and %s", got, disk, tc.image, tc.disk, fresh)
+			}
+		})
+	}
+}
+
 const ssoExpired = "The SSO session associated with this profile has expired or is otherwise invalid. To refresh this SSO session run aws sso login with the corresponding profile."
 
 func TestUpFails(t *testing.T) {

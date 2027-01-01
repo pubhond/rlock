@@ -17,6 +17,7 @@ import (
 
 const (
 	adhocTag      = "RlockAdhoc"
+	archTag       = "RlockArch"
 	adhocKey      = "adhoc"
 	phaseLaunch   = "launching"
 	phaseReady    = "ready"
@@ -52,6 +53,7 @@ type state struct {
 	ID        string    `json:"id"`
 	Instance  string    `json:"instance,omitempty"`
 	Volume    string    `json:"volume,omitempty"`
+	Arch      string    `json:"arch,omitempty"`
 	Group     string    `json:"group,omitempty"`
 	Host      string    `json:"host,omitempty"`
 	Address   string    `json:"address,omitempty"`

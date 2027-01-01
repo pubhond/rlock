@@ -509,6 +509,29 @@ func TestOldSnapshotGoesLast(t *testing.T) {
 	}
 }
 
+func TestTheSnapshotOfAnotherProcessorStays(t *testing.T) {
+	w := newRunning(t, nil)
+	snapshots := w.raw()["snapshots"].(map[string]any)
+	snapshots["snap-0000cccc"] = map[string]any{"SnapshotId": "snap-0000cccc", "State": "completed", "StartTime": "2026-12-01T00:00:00Z", "Tags": []map[string]string{
+		{"Key": "ManagedBy", "Value": "rlock"}, {"Key": "RlockAdhoc", "Value": "yes"}, {"Key": "RlockArch", "Value": "arm64"},
+	}}
+	w.set(map[string]any{"snapshots": snapshots})
+	w.idle(time.Hour)
+	w.tidy()
+	got := w.snapshots()
+	if slices.Contains(got, "snap-0000aaaa") || !slices.Contains(got, "snap-0000cccc") {
+		t.Errorf("snapshots %v", got)
+	}
+	for id, snapshot := range w.cloud().Snapshots {
+		if !strings.HasPrefix(id, "snap-0000") || id == "snap-0000bbbb" || id == "snap-0000cccc" {
+			continue
+		}
+		if arch := snapshot.Tags.get("RlockArch"); arch != "x86_64" {
+			t.Errorf("%s is tagged %q", id, arch)
+		}
+	}
+}
+
 func TestNoNewJobs(t *testing.T) {
 	for name, tc := range map[string]struct {
 		phase string

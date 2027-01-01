@@ -56,16 +56,20 @@ EOF
 chmod 755 /usr/local/sbin/rlock-seal
 echo 'rlock ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/local/sbin/rlock-seal' >/etc/sudoers.d/rlock
 chmod 440 /etc/sudoers.d/rlock
-archive=go1.27.5.linux-amd64.tar.gz
+arch=amd64 node=x64 lintsum=9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+if [[ $(uname -m) == aarch64 ]]; then
+  arch=arm64 node=arm64 lintsum=528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066
+fi
+archive=go1.27.5.linux-$arch.tar.gz
 expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -er --arg file "$archive" '.[] | .files[] | select(.filename==$file) | .sha256')
 curl -fsSL --retry 3 "https://go.dev/dl/$archive" -o "/tmp/$archive"
 echo "$expected  /tmp/$archive" | sha256sum -c -
 tar -xzf "/tmp/$archive" -C /opt
 ln -s /opt/go/bin/go /usr/local/bin/go
 ln -s /opt/go/bin/gofmt /usr/local/bin/gofmt
-lint=golangci-lint-2.16.0-linux-amd64
+lint=golangci-lint-2.16.0-linux-$arch
 curl -fsSL --retry 3 "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/$lint.tar.gz" -o /tmp/lint.tar.gz
-echo '9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  /tmp/lint.tar.gz' | sha256sum -c -
+echo "$lintsum  /tmp/lint.tar.gz" | sha256sum -c -
 tar -xzf /tmp/lint.tar.gz --strip-components=1 -C /usr/local/bin "$lint/golangci-lint"
 runuser -u rlock -- env GOMAXPROCS=8 /usr/local/bin/go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.2
 install -d -m 1777 /run/rlock-work
@@ -83,7 +87,7 @@ docker info >/dev/null
 docker compose version
 docker buildx version
 nodeurl=https://nodejs.org/dist/latest-v26.x
-curl -fsSL --retry 3 "$nodeurl/SHASUMS256.txt" | grep ' node-v26\..*-linux-x64\.tar\.xz$' > /tmp/node-checksum
+curl -fsSL --retry 3 "$nodeurl/SHASUMS256.txt" | grep " node-v26\..*-linux-$node\.tar\.xz$" > /tmp/node-checksum
 read -r _ nodearchive < /tmp/node-checksum
 curl -fsSL --retry 3 "$nodeurl/$nodearchive" -o "/tmp/$nodearchive"
 (cd /tmp && sha256sum -c node-checksum)

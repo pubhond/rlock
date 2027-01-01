@@ -14,6 +14,8 @@ import (
 
 const testSettings = `{"profile":"test","account":"012345678901","region":"us-east-1","ami":"ami-0123456789abcdef0","vpc":"vpc-12345678","types":["c7i.8xlarge","c7a.8xlarge"],"slots":24,"projects":["/p"]}`
 
+const bothImages = `{"x86_64":"ami-0123456789abcdef0","arm64":"ami-0000000000000arm6"}`
+
 func writeFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
@@ -47,15 +49,20 @@ func TestLoadSettings(t *testing.T) {
 		old, new string
 		valid    bool
 	}{
-		"valid":            {valid: true},
-		"unknown field":    {old: `"slots":24`, new: `"slots":24,"secret":"x"`},
-		"account":          {old: "012345678901", new: "123"},
-		"no types":         {old: `["c7i.8xlarge","c7a.8xlarge"]`, new: `[]`},
-		"no slots":         {old: `"slots":24`, new: `"slots":0`},
-		"too many slots":   {old: `"slots":24`, new: `"slots":33`},
-		"no network":       {old: "vpc-12345678", new: ""},
-		"no image":         {old: "ami-0123456789abcdef0", new: ""},
-		"something behind": {old: `"projects":["/p"]}`, new: `"projects":["/p"]} {}`},
+		"valid":                     {valid: true},
+		"unknown field":             {old: `"slots":24`, new: `"slots":24,"secret":"x"`},
+		"account":                   {old: "012345678901", new: "123"},
+		"no types":                  {old: `["c7i.8xlarge","c7a.8xlarge"]`, new: `[]`},
+		"no slots":                  {old: `"slots":24`, new: `"slots":0`},
+		"too many slots":            {old: `"slots":24`, new: `"slots":33`},
+		"no network":                {old: "vpc-12345678", new: ""},
+		"no image":                  {old: "ami-0123456789abcdef0", new: ""},
+		"something behind":          {old: `"projects":["/p"]}`, new: `"projects":["/p"]} {}`},
+		"an image for each":         {old: `"ami-0123456789abcdef0"`, new: bothImages, valid: true},
+		"no image for a type":       {old: `"ami-0123456789abcdef0"`, new: `{"arm64":"ami-0000000000000arm6"}`},
+		"no image for an arm64 one": {old: `"c7a.8xlarge"`, new: `"c8g.8xlarge"`},
+		"an unknown processor":      {old: `"ami-0123456789abcdef0"`, new: `{"x86_64":"ami-1","riscv":"ami-2"}`},
+		"an empty image":            {old: `"ami-0123456789abcdef0"`, new: `{"x86_64":""}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -69,6 +76,18 @@ func TestLoadSettings(t *testing.T) {
 				t.Errorf("settings = %+v", s)
 			}
 		})
+	}
+}
+
+func TestArch(t *testing.T) {
+	t.Parallel()
+	for kind, want := range map[string]string{
+		"c7i.8xlarge": "x86_64", "c8a.16xlarge": "x86_64", "g4dn.xlarge": "x86_64", "g6.xlarge": "x86_64", "gr6.4xlarge": "x86_64", "p5en.48xlarge": "x86_64",
+		"c7g.8xlarge": "arm64", "c8g.8xlarge": "arm64", "c7gn.xlarge": "arm64", "m8gd.large": "arm64", "g5g.xlarge": "arm64", "im4gn.large": "arm64", "a1.large": "arm64",
+	} {
+		if got := ec2.Arch(kind); got != want {
+			t.Errorf("Arch(%q) = %s, want %s", kind, got, want)
+		}
 	}
 }
 

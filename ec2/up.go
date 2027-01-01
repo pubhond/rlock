@@ -40,6 +40,11 @@ type offer struct {
 	score              int
 }
 
+type boot struct {
+	image, snapshot string
+	script          []byte
+}
+
 func newID() string {
 	var id [12]byte
 	rand.Read(id[:])
@@ -142,10 +147,6 @@ func (m Manager) start(ctx context.Context, c Config, settings Settings, s *stat
 	if others := all.others(); len(others) > 0 {
 		m.say("also in AWS, and not made by rlock ec2 up: %v", others)
 	}
-	snapshot := ""
-	if found := all.snapshots(); len(found) > 0 {
-		snapshot = found[0].id
-	}
 	offers, err := c.offers(ctx, settings)
 	if err != nil {
 		return err
@@ -154,14 +155,21 @@ func (m Manager) start(ctx context.Context, c Config, settings Settings, s *stat
 	if err != nil {
 		return err
 	}
-	script, err := UserData(BootOptions{Key: public, Fresh: snapshot == "", Slots: settings.Slots, Until: s.Until})
-	if err != nil {
-		return err
+	boots := map[string]boot{}
+	for arch, image := range settings.AMI {
+		b := boot{image: image}
+		if found := all.snapshots(arch); len(found) > 0 {
+			b.snapshot = found[0].id
+		}
+		if b.script, err = UserData(BootOptions{Key: public, Fresh: b.snapshot == "", Slots: settings.Slots, Until: s.Until}); err != nil {
+			return err
+		}
+		boots[arch] = b
 	}
 	if err := m.openGroup(ctx, c, settings, s); err != nil {
 		return err
 	}
-	used, err := m.launch(ctx, c, settings, s, offers, snapshot, script)
+	used, err := m.launch(ctx, c, s, offers, boots)
 	if err != nil {
 		return err
 	}
@@ -261,8 +269,14 @@ func (m Manager) newKey(ctx context.Context) (string, error) {
 	return string(public), err
 }
 
-func tagSpec(kind string) string {
-	return "ResourceType=" + kind + ",Tags=[{Key=ManagedBy,Value=rlock},{Key=" + adhocTag + ",Value=yes},{Key=Name,Value=rlock-adhoc}]"
+type tag struct{ key, value string }
+
+func tagSpec(kind string, more ...tag) string {
+	spec := "ResourceType=" + kind + ",Tags=[{Key=ManagedBy,Value=rlock},{Key=" + adhocTag + ",Value=yes},{Key=Name,Value=rlock-adhoc}"
+	for _, t := range more {
+		spec += ",{Key=" + t.key + ",Value=" + t.value + "}"
+	}
+	return spec + "]"
 }
 
 func (m Manager) openGroup(ctx context.Context, c Config, settings Settings, s *state) error {
@@ -290,16 +304,7 @@ func (c Config) ingress(ctx context.Context, action, group string, address netip
 	return err
 }
 
-func (m Manager) launch(ctx context.Context, c Config, settings Settings, s *state, offers []offer, snapshot string, script []byte) (offer, error) {
-	file, err := os.CreateTemp("", "rlock-start-")
-	if err != nil {
-		return offer{}, err
-	}
-	defer os.Remove(file.Name())
-	_, err = file.Write(script)
-	if err := errors.Join(err, file.Close()); err != nil {
-		return offer{}, err
-	}
+func disks(snapshot string) (string, error) {
 	type ebs struct {
 		VolumeSize          int
 		VolumeType          string
@@ -316,16 +321,28 @@ func (m Manager) launch(ctx context.Context, c Config, settings Settings, s *sta
 		{"/dev/sdf", ebs{VolumeSize: 88, VolumeType: "gp3", Encrypted: true, DeleteOnTermination: true, SnapshotId: snapshot}},
 		{blankDisk, ebs{VolumeSize: 87, VolumeType: "gp3", Encrypted: true, DeleteOnTermination: true}},
 	})
+	return string(devices), err
+}
+
+func (m Manager) launch(ctx context.Context, c Config, s *state, offers []offer, boots map[string]boot) (offer, error) {
+	dir, err := os.MkdirTemp("", "rlock-start-")
 	if err != nil {
 		return offer{}, err
 	}
+	defer os.RemoveAll(dir)
 	for i, o := range offers {
+		arch := Arch(o.kind)
+		b, script := boots[arch], filepath.Join(dir, arch)
+		devices, err := disks(b.snapshot)
+		if err := errors.Join(err, os.WriteFile(script, b.script, 0600)); err != nil {
+			return offer{}, err
+		}
 		raw, err := c.aws(ctx, "ec2", "run-instances", "--client-token", s.ID+"-"+strconv.Itoa(i),
-			"--image-id", settings.AMI, "--instance-type", o.kind, "--subnet-id", o.subnet, "--security-group-ids", s.Group,
+			"--image-id", b.image, "--instance-type", o.kind, "--subnet-id", o.subnet, "--security-group-ids", s.Group,
 			"--metadata-options", "HttpTokens=required,HttpPutResponseHopLimit=1",
 			"--instance-initiated-shutdown-behavior", "terminate",
 			"--instance-market-options", "MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}",
-			"--block-device-mappings", string(devices), "--user-data", "fileb://"+file.Name(),
+			"--block-device-mappings", devices, "--user-data", "fileb://"+script,
 			"--tag-specifications", tagSpec("instance"), tagSpec("volume"), tagSpec("spot-instances-request"))
 		if errors.Is(err, errCapacity) {
 			m.say("no capacity for %s in %s", o.kind, o.zone)
@@ -340,7 +357,7 @@ func (m Manager) launch(ctx context.Context, c Config, settings Settings, s *sta
 		if err := json.Unmarshal(raw, &made); err != nil || len(made.Instances) != 1 {
 			return offer{}, errors.Join(errors.New("AWS did not say which worker it started"), err)
 		}
-		s.Instance, s.Hourly = made.Instances[0].InstanceId, o.hourly
+		s.Instance, s.Hourly, s.Arch = made.Instances[0].InstanceId, o.hourly, arch
 		return o, m.save(s)
 	}
 	return offer{}, errors.New("AWS has no capacity for any of the instance types now. Try again later")

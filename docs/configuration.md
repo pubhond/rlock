@@ -192,7 +192,7 @@ For [an EC2 worker for a few hours](../provisioning/ec2/adhoc.md), which you sta
 - **`profile`** (name): the profile of the AWS command line tool. Example: `"my-profile"`
 - **`account`** (12 digits): the AWS account. rlock stops when the profile belongs to another one. Example: `"123456789012"`
 - **`region`** (name): where the worker runs. Example: `"us-east-1"`
-- **`ami`** (ID): the image, an Ubuntu 24.04 for amd64. Example: `"ami-REPLACE"`
+- **`ami`** (ID, or one for each processor): the image, an Ubuntu 24.04. A single ID is for amd64. For [arm64 types](../provisioning/ec2/adhoc.md#arm64-workers) too: `{"x86_64": "ami-REPLACE", "arm64": "ami-REPLACE"}`
 - **`vpc`** (ID): the network. It needs default public subnets. Example: `"vpc-REPLACE"`
 - **`types`** (list of instance types): what may be rented. rlock takes the cheapest of those that AWS has most room for. Example: `["c7i.8xlarge", "c7a.8xlarge"]`
 - **`slots`** (number from 1 to 32): how many jobs may run at once for each 32 processor threads. Example: `24`
