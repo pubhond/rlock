@@ -12,6 +12,7 @@ type shellReader struct {
 	files     []string
 	functions []string
 	heredocs  []heredoc
+	endless   []heredoc
 	bodies    [][2]int
 	line      int
 	unsure    bool
@@ -21,6 +22,8 @@ type heredoc struct {
 	delim         string
 	dash, literal bool
 }
+
+const longestArithmetic = 1000
 
 var backtickEscapes = strings.NewReplacer("\\`", "`", `\\`, `\`, `\$`, "$")
 
@@ -109,9 +112,6 @@ func (r *shellReader) list(nested bool) bool {
 			endCommand()
 			r.at++
 			return true
-		case word.Len() == 0 && arithmetic(rest) > 0:
-			r.unsure = true
-			r.at += arithmetic(rest)
 		case strings.ContainsRune(";\n|&()", rune(c)):
 			endCommand()
 			switch c {
@@ -151,11 +151,14 @@ func (r *shellReader) piece(word *strings.Builder, quoted bool) bool {
 		word.WriteString("$_")
 		r.at += 2
 		return r.list(true)
-	case strings.HasPrefix(rest, "$'") && !quoted && ansiEnd(rest) > 0 && strings.Contains(rest[:ansiEnd(rest)], `\'`):
+	case strings.HasPrefix(rest, "$'") && !quoted:
+		text, n := ansiText(rest)
+		if n == 0 {
+			return false
+		}
 		r.unsure = true
-		end := ansiEnd(rest)
-		word.WriteString("'" + strings.ReplaceAll(rest[2:end], `\'`, `'\''`) + "'")
-		r.at += end + 1
+		word.WriteString("'" + strings.ReplaceAll(text, "'", `'\''`) + "'")
+		r.at += n
 	case rest[0] == '\'' && !quoted:
 		end := strings.IndexByte(rest[1:], '\'')
 		if end < 0 {
@@ -239,8 +242,12 @@ func (r *shellReader) readBodies() {
 
 func (r *shellReader) readBody(h heredoc, run bool) {
 	start := r.at
+	if slices.Contains(r.endless, h) {
+		return
+	}
 	end, next, found := r.terminator(h)
 	if !found {
+		r.endless = append(r.endless, h)
 		return
 	}
 	if run {
@@ -252,11 +259,12 @@ func (r *shellReader) readBody(h heredoc, run bool) {
 		r.bodies = append(r.bodies, [2]int{end, next})
 	} else {
 		if !h.literal {
-			kept := len(r.bodies)
+			body := shellReader{text: r.text[start:end]}
 			var word strings.Builder
-			for r.at < end && r.piece(&word, true) {
+			for body.at < len(body.text) && body.piece(&word, true) {
 			}
-			r.bodies = r.bodies[:kept]
+			r.commands = append(r.commands, body.commands...)
+			r.unsure = r.unsure || body.unsure
 		}
 		r.bodies = append(r.bodies, [2]int{start, next})
 	}
@@ -280,30 +288,8 @@ func (r *shellReader) terminator(h heredoc) (end, next int, found bool) {
 	return 0, 0, false
 }
 
-func arithmetic(text string) int {
-	if !strings.HasPrefix(text, "((") {
-		return 0
-	}
-	depth := 0
-	for i := range len(text) {
-		switch text[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth != 1 {
-				continue
-			}
-			if i+1 < len(text) && text[i+1] == ')' && !strings.Contains(text[:i], "$(") && !strings.Contains(text[:i], "`") {
-				return i + 2
-			}
-			return 0
-		}
-	}
-	return 0
-}
-
 func plainArithmetic(text string) int {
+	text = text[:min(len(text), longestArithmetic)]
 	end := strings.Index(text, "))")
 	if end < 0 || strings.Contains(text[3:end], "$(") || strings.Contains(text[3:end], "`") {
 		return 0
@@ -311,14 +297,25 @@ func plainArithmetic(text string) int {
 	return end + 2
 }
 
-func ansiEnd(text string) int {
+func ansiText(text string) (string, int) {
+	var out strings.Builder
 	for i := 2; i < len(text); i++ {
-		switch text[i] {
-		case '\\':
+		switch c := text[i]; {
+		case c == '\'':
+			return out.String(), i + 1
+		case c == '\\' && i+1 < len(text):
 			i++
-		case '\'':
-			return i
+			switch text[i] {
+			case 'n', 'r':
+				out.WriteByte('\n')
+			case 't':
+				out.WriteByte('\t')
+			default:
+				out.WriteByte(text[i])
+			}
+		default:
+			out.WriteByte(c)
 		}
 	}
-	return 0
+	return "", 0
 }

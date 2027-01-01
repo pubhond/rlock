@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -58,6 +59,9 @@ func TestLoadTrustsOnlySafeProjectFiles(t *testing.T) {
 				case cfg := <-loaded:
 					if cfg.Resource != tc.want {
 						t.Errorf("Resource = %q, want %q", cfg.Resource, tc.want)
+					}
+					if said := strings.Contains(cfg.Refused, match.ProjectFile); said != (tc.want == "heavy") {
+						t.Errorf("Refused = %q", cfg.Refused)
 					}
 				case <-time.After(10 * time.Second):
 					t.Fatal("Load does not return")

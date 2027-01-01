@@ -18,7 +18,7 @@ They are in `~/.config/rlock`, except `.rlock.json`. rlock never sends them anyw
 
 Both files take the same settings. rlock starts with its own defaults, adds `config.json`, and then the `.rlock.json` in the folder of the command or the nearest folder above it. The search stops at the top of the Git repository. A worktree inside its main checkout counts as part of it. A nested repository or a submodule does not see the file of the one around it.
 
-rlock only reads a `.rlock.json` that is a regular file, belongs to you or root, and that not everyone can write. It skips any other. A `resource` may only hold letters, digits, `.`, `_` and `-`, starts with a letter or digit, and is not `history` or `incoming`. rlock does not use another one, and `rlock run` says so.
+rlock only reads a `.rlock.json` that is a regular file, belongs to you or root, and that not everyone can write. It skips any other, and `rlock run` says so. A `resource` may only hold letters, digits, `.`, `_` and `-`, starts with a letter or digit, and is not `history` or `incoming`. rlock does not use another one, and `rlock run` says so.
 
 - Lists of patterns add up: a project adds to the global list and cannot shorten it.
 - For all other settings the project wins. `fair` and `disabled` are on as soon as one of the files says `true`.

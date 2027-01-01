@@ -8,10 +8,19 @@ import (
 
 var launchers = map[string]bool{"timeout": true, "gtimeout": true, "sudo": true, "doas": true, "setsid": true, "stdbuf": true, "caffeinate": true, "ionice": true, "chronic": true, "xargs": true, "builtin": true, "coproc": true}
 
-func PaidStart(command string) string { return paidStart(command, 0) }
+var (
+	mentions  = map[string]bool{"echo": true, "printf": true, "grep": true, "egrep": true, "fgrep": true, "rg": true, "ugrep": true, "git": true, "gh": true, "sed": true, "awk": true, "gawk": true, "jq": true, "man": true}
+	runsTexts = map[string]bool{"trap": true, "tmux": true, "screen": true, "watch": true, "script": true, "env": true, "ssh": true}
+)
 
-func paidStart(text string, depth int) string {
-	if depth > maxShellDepth {
+type paidSearch struct{ runpod bool }
+
+func PaidStart(command string) string {
+	return paidSearch{runpod: strings.Contains(command, "runpod")}.text(command, 0)
+}
+
+func (s paidSearch) text(text string, depth int) string {
+	if depth > maxShellDepth || text == "" {
 		return ""
 	}
 	r, complete := readShell(text)
@@ -21,53 +30,71 @@ func paidStart(text string, depth int) string {
 		}
 	}
 	for _, words := range r.commands {
-		if target := paidCommand(program(unquoteAll(words)), depth); target != "" {
+		if target := s.command(unquoteAll(words), depth); target != "" {
 			return target
 		}
 	}
 	return ""
 }
 
-func paidCommand(ws []string, depth int) string {
-	if len(ws) == 0 {
+func (s paidSearch) command(ws []string, depth int) string {
+	if depth > maxShellDepth {
 		return ""
 	}
-	name, args := path.Base(ws[0]), ws[1:]
-	switch {
-	case name == "rlock" || strings.Contains(ws[0], "$"):
-		return paidRlock(args, depth)
-	case shells[name]:
-		if script, _ := shellInput(args); script != "" {
-			return paidStart(script, depth+1)
+	texts := false
+	for i, w := range ws {
+		name, args := path.Base(w), ws[i+1:]
+		found := ""
+		switch {
+		case mentions[name]:
+			return ""
+		case name == "rlock":
+			return s.rlock(args, true, depth)
+		case shells[name]:
+			script, _ := shellInput(args)
+			found = s.text(script, depth+1)
+		case name == "eval":
+			return s.text(strings.Join(args, " "), depth+1)
+		case name == "go" && len(args) > 0 && args[0] == "run":
+			at := slices.IndexFunc(args, func(a string) bool { return a == "." || a == "./" || strings.Contains(a, "rlock") })
+			if at >= 0 {
+				return s.rlock(args[at+1:], true, depth)
+			}
+		case strings.Contains(w, "$") && len(args) > 0 && args[0] == "run":
+			return s.run(args[1:], depth)
+		case strings.Contains(w, "$"):
+			found = s.rlock(args, false, depth)
+		case texts && strings.Contains(w, " ") && strings.Contains(w, "rlock"):
+			found = s.text(w, depth+1)
 		}
-	case name == "eval":
-		return paidStart(strings.Join(args, " "), depth+1)
+		if found != "" {
+			return found
+		}
+		texts = texts || runsTexts[name]
 	}
 	return ""
 }
 
-func paidRlock(args []string, depth int) string {
+func (s paidSearch) rlock(args []string, known bool, depth int) string {
 	if len(args) < 2 {
 		return ""
 	}
-	action, unknown := args[1], strings.Contains(args[1], "$")
+	action, unknown := args[1], known && strings.Contains(args[1], "$")
 	switch {
 	case args[0] == "ec2" && (action == "up" || action == "start" || unknown):
 		return "ec2"
 	case args[0] == "runpod" && (action == "start" || unknown):
 		return "runpod"
 	case args[0] == "run":
-		return paidRun(args[1:], depth)
+		return s.run(args[1:], depth)
 	}
 	return ""
 }
 
-func paidRun(args []string, depth int) string {
-	flags, command := args, []string(nil)
+func (s paidSearch) run(args []string, depth int) string {
+	flags, command := args, args
 	if i := slices.Index(args, "--"); i >= 0 {
 		flags, command = args[:i], args[i+1:]
-	} else if i := slices.IndexFunc(args, runsCommands); i >= 0 {
-		flags, command = args[:i], args[i:]
 	}
 	for i, flag := range flags {
 		name, value, joined := strings.Cut(strings.TrimLeft(flag, "-"), "=")
@@ -77,11 +104,11 @@ func paidRun(args []string, depth int) string {
 		if !joined && i+1 < len(flags) {
 			value = flags[i+1]
 		}
-		if value == "runpod" || strings.Contains(value, "$") {
+		if value == "runpod" || s.runpod && strings.Contains(value, "$") {
 			return "runpod"
 		}
 	}
-	return paidCommand(program(command), depth+1)
+	return s.command(command, depth+1)
 }
 
 func program(ws []string) []string {

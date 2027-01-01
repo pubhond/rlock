@@ -152,7 +152,10 @@ func GlobalPath() string {
 
 func Load(globalPath, cwd string) (Config, error) {
 	cfg := Builtin()
-	projectPath := findProject(cwd)
+	projectPath, skipped := nearestProject(cwd)
+	if skipped != "" {
+		cfg.Refused = fmt.Sprintf("%q is not used, because it must be a regular file that belongs to you or root and that not everyone can write", skipped)
+	}
 	for _, p := range []string{globalPath, projectPath} {
 		if p == "" {
 			continue
@@ -228,10 +231,18 @@ func FindUp(dir, name string) string {
 }
 
 func findProject(dir string) string {
+	found, _ := nearestProject(dir)
+	return found
+}
+
+func nearestProject(dir string) (found, skipped string) {
 	for dir != "" {
 		p := filepath.Join(dir, ProjectFile)
 		if trustedFile(p) {
-			return p
+			return p, skipped
+		}
+		if _, err := os.Lstat(p); err == nil && skipped == "" {
+			skipped = p
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir || repositoryTop(dir) {
@@ -239,7 +250,7 @@ func findProject(dir string) string {
 		}
 		dir = parent
 	}
-	return ""
+	return "", skipped
 }
 
 func trustedFile(p string) bool {
