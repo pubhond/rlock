@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,8 @@ def launch(args):
     queue = tools.parent
     os.environ.pop("RLOCK_GREMLINS_JOURNAL", None)
     if not args or args[0] != "unleash" or not os.getenv("RLOCK_INPUT"):
-        os.execv(Path.home() / "go/bin/gremlins", ["gremlins", *args])
+        stock = f"/usr/local/bin{os.pathsep}{Path.home() / 'go/bin'}"
+        os.execv(shutil.which("gremlins", path=stock), ["gremlins", *args])
     batch = Path(os.environ["RLOCK_INPUT"]).parent.resolve()
     part = os.environ["RLOCK_PART"]
     job = json.loads((batch / "job.json").read_text())

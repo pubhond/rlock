@@ -37,7 +37,10 @@ systemctl daemon-reload
 systemctl enable --now rlock-limit`
 )
 
-var publicKey = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
+var (
+	publicKey   = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
+	commentLine = regexp.MustCompile(`(?m)^[ \t]*# .*\n`)
+)
 
 type BootOptions struct {
 	Key   string
@@ -74,7 +77,7 @@ func UserData(o BootOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := w.Write([]byte(script)); err != nil {
+	if _, err := w.Write([]byte(commentLine.ReplaceAllString(script, ""))); err != nil {
 		return nil, err
 	}
 	if err := w.Close(); err != nil {

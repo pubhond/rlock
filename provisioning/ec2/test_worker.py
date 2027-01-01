@@ -1,12 +1,16 @@
 import errno
+import gzip
+import importlib.util
 import io
 import json
+import re
 import tempfile
 import unittest
 from collections import namedtuple
 from pathlib import Path
 from unittest.mock import patch
 
+import bootstrap
 import worker
 
 
@@ -281,6 +285,18 @@ class QueueChangesTest(unittest.TestCase):
         self.assertEqual(
             (batch / "results/main/run.log").read_text(), "runpod-none\n"
         )
+
+    def test_programs_that_jobs_add_come_after_the_others(self):
+        batch = self.batch("a" * 24, args=("sh", "-c", "ls -d .; only-there"))
+        (self.root / "tools").mkdir()
+        for name, said in [("ls", "planted"), ("only-there", "found")]:
+            tool = self.root / "tools" / name
+            tool.write_text(f"#!/bin/sh\necho {said}\n")
+            tool.chmod(0o755)
+        with patch.object(worker, "POD", "runpod"):
+            job = json.loads((batch / "job.json").read_text())
+            worker.run(batch, job, "main", 0, 1)
+        self.assertEqual((batch / "results/main/run.log").read_text(), ".\nfound\n")
 
     def test_a_pod_stops_itself_and_tries_again_if_it_cannot(self):
         activity = self.root / "activity"
@@ -832,6 +848,8 @@ class SealTest(unittest.TestCase):
             ".docker-data/d",
         ]
         rest = [
+            ".rlock-tools/bin/uv",
+            "queue/tools/gremlins",
             ".npm/_logs/x",
             ".cache/go-build/x",
             "project/x.go",
@@ -865,3 +883,37 @@ class SealTest(unittest.TestCase):
     def test_missing_downloads_are_fine(self):
         done = self.seal("30")
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class StartScriptTest(unittest.TestCase):
+    def test_a_kept_worker_gets_every_part(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "worker.pub").write_text("ssh-ed25519 " + "A" * 68)
+            cfg = {"slots": 24, "idle_seconds": 600}
+            script = gzip.decompress(bootstrap.user_data(Path(tmp), cfg, True))
+        self.assertEqual(re.findall(r"^@[A-Z]+@$", script.decode(), re.M), [])
+
+
+class CheckpointWrapperTest(unittest.TestCase):
+    @unittest.skipIf(Path("/usr/local/bin/gremlins").exists(), "has gremlins")
+    def test_other_commands_go_to_the_stock_program(self):
+        source = Path(__file__).parent / "gremlins/runner.py"
+        spec = importlib.util.spec_from_file_location("runner", source)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory() as home:
+            stock = Path(home) / "go/bin/gremlins"
+            own = Path(home) / "queue/tools/gremlins"
+            for program in (stock, own):
+                program.parent.mkdir(parents=True)
+                program.touch(0o755)
+            env = {"HOME": home, "PATH": f"{own.parent}:/usr/bin"}
+            with (
+                patch.dict(worker.os.environ, env),
+                patch.object(runner.os, "execv", side_effect=SystemExit) as started,
+                self.assertRaises(SystemExit),
+            ):
+                runner.launch(["version"])
+        self.assertEqual(
+            [str(part) for part in started.call_args_list[0].args[:1]], [str(stock)]
+        )

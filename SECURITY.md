@@ -10,6 +10,8 @@ Take out private data, such as keys, names of projects and folder paths, as you 
 
 - rlock runs commands as the user who started them. It does not separate them from each other.
 - Jobs on a second computer share one account and its caches. Only send code that you trust. An account that may use Docker has the rights of root.
+- Jobs on an EC2 worker also share one account with Docker rights. Every new worker installs its tools fresh, in folders that the account cannot write.
+- A later worker of `rlock ec2 up` reuses the browsers, packages and Docker data of the last one, until it starts without a snapshot, such as after you delete it. A job can change them, and through the Docker data leave something that runs as root on a later worker. A worker that you keep, and a RunPod volume, keep what jobs left on them.
 - Source and build files that a job changed come back into your checkout. rlock prints their names. Look at them before you run them if you do not trust the job or the machine that ran it.
 - The dashboard has no login. It listens on `127.0.0.1` and answers only to local names, unless you change that. Never open it to a network that you do not trust.
 - The history, the logs and the page of `rlock draw` contain your commands. They are in files that only your user can read.
