@@ -79,6 +79,11 @@ func (c Config) pack(cwd string, args []string, to string, strict bool, find fun
 			}
 		}
 	}
+	if b.reason == "" {
+		if p := b.containerPath(args); p != "" {
+			b.reason = "it uses " + p + " inside a container, and rlock would change that path for " + b.to
+		}
+	}
 	return b
 }
 
