@@ -2,14 +2,11 @@ package remote
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -92,9 +89,9 @@ func NewCarry(config, cwd string, args []string, approved func(root string) bool
 	if hit := insideContainer.FindString(text); hit != "" && !startsContainer.MatchString(text) {
 		return nil, "it runs " + strconv.Quote(hit) + ", which needs a container on this machine", nil
 	}
-	if loadsModules.MatchString(text) {
-		if name := b.privateModule(); name != "" {
-			return nil, "it needs the private Go module " + name + ", which the EC2 worker cannot download", nil
+	for _, t := range b.trees {
+		if why := t.project.missingPackages(t.root, loadsModules.MatchString(text)); why != "" {
+			return nil, why, nil
 		}
 	}
 	plan, err := cfg.plan(b, cwd, args)
@@ -103,58 +100,6 @@ func NewCarry(config, cwd string, args []string, approved func(root string) bool
 	}
 	plan.Host = "EC2"
 	return &Carry{plan: plan, args: args, text: text, sh: b.shell.String()}, "", nil
-}
-
-func (b *bundle) privateModule() string {
-	out, err := exec.Command("go", "env", "GOPRIVATE").Output()
-	patterns := strings.FieldsFunc(strings.TrimSpace(string(out)), func(r rune) bool { return r == ',' })
-	if err != nil || len(patterns) == 0 {
-		return ""
-	}
-	for _, t := range b.trees {
-		cmd := exec.Command("git", "ls-files", "-co", "--exclude-standard", "-z", "--", "go.mod", "**/go.mod")
-		cmd.Dir = t.root
-		files, err := cmd.Output()
-		if err != nil {
-			continue
-		}
-		for name := range strings.SplitSeq(strings.TrimRight(string(files), "\x00"), "\x00") {
-			if name == "" {
-				continue
-			}
-			file := filepath.Join(t.root, name)
-			if _, err := os.Stat(filepath.Join(filepath.Dir(file), "vendor", "modules.txt")); err == nil {
-				continue
-			}
-			if needed := privateRequirement(file, patterns); needed != "" {
-				return needed
-			}
-		}
-	}
-	return ""
-}
-
-func privateRequirement(file string, patterns []string) string {
-	var mod struct {
-		Require []struct{ Path string }
-		Replace []struct {
-			Old, New struct{ Path, Version string }
-		}
-	}
-	out, err := exec.Command("go", "mod", "edit", "-json", file).Output()
-	if err != nil || json.Unmarshal(out, &mod) != nil {
-		return ""
-	}
-	local := map[string]bool{}
-	for _, r := range mod.Replace {
-		local[r.Old.Path] = r.New.Version == ""
-	}
-	for _, r := range mod.Require {
-		if !local[r.Path] && slices.ContainsFunc(patterns, func(p string) bool { return coversModule(p, r.Path) }) {
-			return r.Path
-		}
-	}
-	return ""
 }
 
 func coversModule(pattern, module string) bool {

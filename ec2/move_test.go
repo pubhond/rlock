@@ -228,6 +228,61 @@ func TestSendDescribesTheJob(t *testing.T) {
 	}
 }
 
+func TestJobsTakePackagesAlong(t *testing.T) {
+	for name, send := range map[string]func(*crossing) error{
+		"moved": func(x *crossing) error {
+			carry, why, err := remote.NewCarry(filepath.Join(x.dir, "config", "remote.json"), x.repo, []string{"go", "test", "./..."}, x.worker.Approves)
+			if err != nil || why != "" {
+				return errors.Join(err, errors.New(why))
+			}
+			x.carry = carry
+			sent, err := x.send(t.Context())
+			if err == nil {
+				sent.Close()
+			}
+			return err
+		},
+		"sent": func(x *crossing) error {
+			_, err := x.worker.Run(t.Context(), x.repo, []string{"go", "test", "./..."}, ec2.Options{Wait: time.Hour, Detach: true})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newCrossing(t, map[string]any{"jobs": map[string]any{}})
+			cache, wheels := t.TempDir(), t.TempDir()
+			t.Setenv("GOMODCACHE", cache)
+			t.Setenv("GOPRIVATE", "example.com/ours")
+			writeFiles(t, cache, map[string]string{"cache/download/example.com/ours/lib/@v/v1.0.0.zip": "zip"})
+			writeFiles(t, wheels, map[string]string{"a.whl": "wheel"})
+			writeFiles(t, x.repo, map[string]string{"go.mod": "module app\n\ngo 1.26\n\nrequire example.com/ours/lib v1.0.0\n"})
+			settings, err := json.Marshal(map[string]any{"projects": map[string]any{x.repo: map[string]any{
+				"send_go_modules": []string{"example.com/ours"}, "send_folders": map[string]string{"PIP_FIND_LINKS": wheels},
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, x.dir, map[string]string{"config/remote.json": string(settings)})
+			if err := send(x); err != nil {
+				t.Fatal(err)
+			}
+			keys := x.sent()
+			if len(keys) != 1 {
+				t.Fatalf("jobs = %q", keys)
+			}
+			job := x.raw()["jobs"].(map[string]any)[keys[0]].(map[string]any)["sent"].(map[string]any)
+			env, _ := job["env"].(map[string]any)
+			at := "/home/rlock/queue/jobs/" + keys[0] + "/root/rlock-packages/"
+			if env["GOPROXY"] != "file://"+at+"go-modules,https://proxy.golang.org,direct" || env["GONOSUMDB"] != "example.com/ours" || env["PIP_FIND_LINKS"] != at+"PIP_FIND_LINKS" {
+				t.Errorf("env = %v", env)
+			}
+			noted, err := os.ReadFile(filepath.Join(x.dir, "config", "ec2", x.worker.Instance+".modules"))
+			if err != nil || string(noted) != "example.com/ours/lib@v1.0.0\n" {
+				t.Errorf("noted modules = %q, %v", noted, err)
+			}
+		})
+	}
+}
+
 type step = map[string]any
 
 func TestAttend(t *testing.T) {

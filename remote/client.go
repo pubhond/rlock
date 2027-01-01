@@ -32,14 +32,16 @@ type Config struct {
 }
 
 type Project struct {
-	Auto       []Rule   `json:"auto"`
-	Worktrees  bool     `json:"worktrees,omitempty"`
-	LocalEnv   []string `json:"local_env,omitempty"`
-	ForwardEnv []string `json:"forward_env,omitempty"`
-	NpmSetup   string   `json:"npm_setup,omitempty"`
-	Exclude    []string `json:"exclude"`
-	Include    []string `json:"include,omitempty"`
-	Artifacts  []string `json:"artifacts"`
+	Auto          []Rule            `json:"auto"`
+	Worktrees     bool              `json:"worktrees,omitempty"`
+	LocalEnv      []string          `json:"local_env,omitempty"`
+	ForwardEnv    []string          `json:"forward_env,omitempty"`
+	NpmSetup      string            `json:"npm_setup,omitempty"`
+	Exclude       []string          `json:"exclude"`
+	Include       []string          `json:"include,omitempty"`
+	Artifacts     []string          `json:"artifacts"`
+	SendGoModules []string          `json:"send_go_modules,omitempty"`
+	SendFolders   map[string]string `json:"send_folders,omitempty"`
 }
 
 type Rule struct {
@@ -146,7 +148,7 @@ func Uploads(path, root string) (Project, error) {
 	if err := checkPaths(project.Exclude); err != nil {
 		return Project{}, fmt.Errorf("%s: %w", path, err)
 	}
-	return Project{Exclude: project.Exclude, Include: project.Include}, nil
+	return Project{Exclude: project.Exclude, Include: project.Include, SendGoModules: project.SendGoModules, SendFolders: project.SendFolders}, nil
 }
 
 func (p Plan) Installs(ctx context.Context) []string {

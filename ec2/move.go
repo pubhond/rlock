@@ -60,8 +60,7 @@ type Sent struct {
 
 type carried struct {
 	Request
-	Carried bool              `json:"carried"`
-	Env     map[string]string `json:"env,omitempty"`
+	Carried bool `json:"carried"`
 }
 
 func Running(global string, now time.Time) (*Worker, bool) {
@@ -101,6 +100,13 @@ func (s *Sent) send(ctx context.Context, id string, m Move) error {
 	if err != nil {
 		return err
 	}
+	if load.Env == nil {
+		load.Env = map[string]string{}
+	}
+	modules, err := m.Carry.Packages(filepath.Join(s.stage, "root"), uploaded(id), load.Env)
+	if err := errors.Join(err, w.noteModules(modules)); err != nil {
+		return err
+	}
 	root := m.Carry.Root()
 	snapshot := fmt.Sprintf("%x", sha256.Sum256([]byte(root)))[:24]
 	opt := Options{Cores: m.Need.Cores, MemoryMB: m.Need.MemoryMB}
@@ -108,8 +114,8 @@ func (s *Sent) send(ctx context.Context, id string, m Move) error {
 		opt.Resource = hostPorts
 	}
 	job, err := json.Marshal(carried{
-		Request: Request{Options: opt, Snapshot: snapshot, Args: load.Args, Parts: []string{"main"}, Wait: startWait.Seconds(), Cwd: load.Cwd, Project: m.Project, Worktree: m.Worktree},
-		Carried: true, Env: load.Env,
+		Request: Request{Options: opt, Snapshot: snapshot, Args: load.Args, Parts: []string{"main"}, Wait: startWait.Seconds(), Cwd: load.Cwd, Project: m.Project, Worktree: m.Worktree, Env: load.Env},
+		Carried: true,
 	})
 	if err != nil {
 		return err

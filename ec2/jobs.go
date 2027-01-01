@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +42,8 @@ type Request struct {
 	Cwd      string   `json:"cwd"`
 	Project  string   `json:"project"`
 	Worktree string   `json:"worktree,omitempty"`
+
+	Env map[string]string `json:"env,omitempty"`
 }
 
 func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options) (int, error) {
@@ -101,7 +101,14 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 			return 2, err
 		}
 	}
-	if c.pod != nil {
+	key := newID()
+	if c.pod == nil {
+		job.Env = map[string]string{}
+		modules, err := source.Packages(root, filepath.Join(stage, "root"), uploaded(key), job.Env)
+		if err := errors.Join(err, c.noteModules(modules)); err != nil {
+			return 2, err
+		}
+	} else {
 		c.pod.mayCreate = true
 		if limit := time.Duration(c.pod.MaxHours * float64(time.Hour)); opt.Wait > limit {
 			fmt.Fprintf(os.Stderr, "[rlock] the pod stops %s after the last submission (max_hours), sooner than this batch gives up. What has not run by then runs when the pod is next started.\n", limit)
@@ -112,9 +119,6 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 		return 125, err
 	}
 	job.Movable = opt.Detach && opt.Worker == "" && len(job.Parts) > 1 && len(pool) > 1
-	var id [12]byte
-	rand.Read(id[:])
-	key := hex.EncodeToString(id[:])
 	connections := map[string]connection{}
 	for _, m := range pool {
 		if len(assignment[m.name]) == 0 {

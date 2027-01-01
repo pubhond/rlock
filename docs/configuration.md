@@ -123,6 +123,8 @@ On the computer where you type the commands. It names one other computer that rl
   - **`projects.<path>.npm_setup`** (shell command): what to run after `npm ci`. Example: `"npx svelte-kit sync"`
   - **`projects.<path>.exclude`** (list of paths in the project, default none): files and folders that are never sent, on top of the built-in list of secret files. Example: `["private"]`
   - **`projects.<path>.include`** (list of paths in the project): single files to send, although they are in an excluded folder. Example: `["private/example.json"]`
+  - **`projects.<path>.send_go_modules`** (list of patterns, as in `GOPRIVATE`; default none): private Go modules that go to an EC2 worker with the jobs that need them. See [Private packages](../provisioning/ec2/adhoc.md#private-packages). Example: `["github.com/acme/*"]`
+  - **`projects.<path>.send_folders`** (variables with the full path of a folder, default none): folders that go to an EC2 worker with every job. There, the variable names the copy. Example: `{"PIP_FIND_LINKS": "/home/me/wheels"}`
   - **`projects.<path>.artifacts`** (list of folders in the project, default none): folders that are copied to `.rlock-artifacts` in the project after every command. Example: `["test-results"]`
 
 ## worker.json
