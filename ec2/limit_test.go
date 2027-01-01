@@ -107,6 +107,7 @@ func TestTheEndOfAWorkerThatDoesNotCooperate(t *testing.T) {
 }
 
 const slowRsync = `#!/bin/sh
+[ "$1" = --version ] && exit
 sleep 60 >/dev/null 2>&1 &
 trap 'kill $!; : >"$FAKE_AWS/asked-to-stop"; exit 20' TERM
 wait
