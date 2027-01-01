@@ -427,21 +427,22 @@ func (r *Resource) admit(ticket string, me Info) (*Lease, Reason, error) {
 	}
 	defer gate.Close()
 	short := false
-	lease, why, err := r.turn(ticket, me, func() Reason {
-		if r.Enough == nil {
-			return Reason{}
-		}
-		lacks := r.Enough()
-		short = lacks != (Reason{})
-		return lacks
-	})
+	lease, why, err := r.turn(ticket, me, &short)
 	if lease == nil && err == nil {
 		err = Place{res: r, ticket: ticket}.change(func(l *leave) { l.Short = short })
 	}
 	return lease, why, err
 }
 
-func (r *Resource) turn(ticket string, me Info, enough func() Reason) (*Lease, Reason, error) {
+func (r *Resource) turn(ticket string, me Info, short *bool) (*Lease, Reason, error) {
+	enough := func() Reason {
+		if r.Enough == nil {
+			return Reason{}
+		}
+		lacks := r.Enough()
+		*short = lacks != (Reason{})
+		return lacks
+	}
 	state := r.State()
 	running := state.Running()
 	if why := clash(me, state); why != (Reason{}) {
@@ -449,6 +450,7 @@ func (r *Resource) turn(ticket string, me Info, enough func() Reason) (*Lease, R
 	}
 	for _, first := range r.ahead(ticket) {
 		if (first.Alone || clash(first.Info, state) == Reason{}) && (len(running) == 0 || !r.passes(me, first.Info) && !(r.FillGaps && fills(me, first.Info, running))) {
+			*short = first.leave.Short
 			return nil, after(first.Info), nil
 		}
 	}

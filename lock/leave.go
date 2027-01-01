@@ -91,7 +91,14 @@ func (p Place) change(do func(*leave)) error {
 }
 
 func (r *Resource) inTurn(ticket string) []queued {
-	return slices.DeleteFunc(r.line(), func(q queued) bool { return (q.leave.Leaving || q.leave.Short) && q.path != ticket })
+	line := r.line()
+	var need int64
+	if at := slices.IndexFunc(line, func(q queued) bool { return q.path == ticket }); at >= 0 {
+		need = line[at].MemBytes
+	}
+	return slices.DeleteFunc(line, func(q queued) bool {
+		return q.path != ticket && (q.leave.Leaving || q.leave.Short && (q.MustFinish || q.MemBytes == 0 || need < q.MemBytes))
+	})
 }
 
 func leavePath(ticket string) string {
