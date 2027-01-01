@@ -15,7 +15,7 @@ The files in the user's home folder are theirs. Before you change one, such as `
 go install github.com/pubhond/rlock@latest
 ```
 
-This needs Go 1.26 or newer. Done when `command -v rlock` prints a path in a new shell. If it does not, add `export PATH="$(go env GOPATH)/bin:$PATH"` to the shell profile.
+This needs Go 1.27.5 or newer. Done when `command -v rlock` prints a path in a new shell. If it does not, add `export PATH="$(go env GOPATH)/bin:$PATH"` to the shell profile.
 
 ## 2. See one command wait for another
 
