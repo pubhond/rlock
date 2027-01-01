@@ -122,6 +122,74 @@ func TestCarryStays(t *testing.T) {
 	}
 }
 
+func TestCarryStaysForAPathInAContainer(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, nil)
+	dir := s.scripts
+	put(t, dir, map[string]string{
+		"in/check.sh":      "curl -o /tmp/page.html https://example.com\n",
+		"in/clean.sh":      "echo ok > /work/out.txt\n",
+		"in/calls.sh":      "sh /work/check.sh\n",
+		"in/same.sh":       "cat " + dir + "/in/data.txt\n",
+		"in/remark.sh":     "# writes to /tmp/page.html\ntrue\n",
+		"in/data.txt":      "x",
+		"mounts.sh":        "T=" + dir + "/mounts\ndocker run --rm -v " + dir + "/in:/in:ro alpine sh /in/check.sh > /tmp/rlock-test.log 2>&1\n",
+		"variable.sh":      "T=" + dir + "/in\ndocker run --rm -v \"$T:/in:ro\" alpine sh /in/check.sh\n",
+		"variable-ok.sh":   "T=" + dir + "/in\ndocker run --rm -v \"$T:/in:ro\" alpine true\n",
+		"lines.sh":         "docker run --rm \\\n  -v " + dir + "/clean:/in \\\n  alpine touch /tmp/a\n",
+		"heredoc.sh":       "docker run --rm -i alpine sh <<'END'\ndate > /tmp/a\nEND\n",
+		"after-heredoc.sh": "docker run --rm -i alpine sh <<'END'\ndate\nEND\ndate > /tmp/a\n",
+		"quotes.sh":        "docker run --rm alpine sh -c '\n  date > /tmp/a\n'\n",
+		"input.sh":         "docker run --rm -i alpine sh < " + dir + "/in/check.sh\n",
+		"compose.sh":       "docker compose -f " + dir + "/in/data.txt up -d\ndocker compose -f " + dir + "/in/data.txt exec db psql -f /tmp/a.sql\n",
+		"compose-ok.sh":    "docker compose -f " + dir + "/in/data.txt up -d\ndocker compose -f " + dir + "/in/data.txt exec db psql -l > /tmp/a\n",
+		"copy.sh":          "docker run -d --name db postgres\ndocker cp " + dir + "/in/data.txt db:/tmp/a\n",
+		"copy-ok.sh":       "docker run -d --name db postgres\ndocker cp " + dir + "/in/data.txt db:/srv/a\ndocker cp db:/srv/a " + dir + "/in/b.txt\n",
+	})
+	for name, tc := range map[string]struct {
+		args  []string
+		stays bool
+	}{
+		"script in a mounted folder":          {args: []string{"docker", "run", "--rm", "-v", dir + "/in:/in:ro", "alpine", "sh", "/in/check.sh"}, stays: true},
+		"script in a folder by --mount":       {args: []string{"docker", "run", "--mount", "type=bind,source=" + dir + "/in,target=/in", "alpine", "sh", "/in/check.sh"}, stays: true},
+		"script as a mounted file":            {args: []string{"docker", "run", "-v=" + dir + "/in/check.sh:/check.sh", "alpine", "sh", "/check.sh"}, stays: true},
+		"another script in the folder":        {args: []string{"docker", "run", "-v", dir + "/in:/work", "alpine", "sh", "/work/clean.sh"}},
+		"script that calls another":           {args: []string{"docker", "run", "-v", dir + "/in:/work", "alpine", "sh", "/work/calls.sh"}, stays: true},
+		"clean script":                        {args: []string{"docker", "run", "-v", dir + "/in/clean.sh:/clean.sh", "alpine", "sh", "/clean.sh"}},
+		"path only in a remark":               {args: []string{"docker", "run", "-v", dir + "/in/remark.sh:/r.sh", "alpine", "sh", "/r.sh"}},
+		"same path inside and outside":        {args: []string{"docker", "run", "-v", dir + "/in/same.sh:/same.sh", "-v", dir + "/in/data.txt:" + dir + "/in/data.txt", "alpine", "sh", "/same.sh"}},
+		"command in the container":            {args: []string{"docker", "run", "alpine", "touch", "/tmp/a"}, stays: true},
+		"shell command in the container":      {args: []string{"docker", "run", "alpine", "sh", "-c", "date > /tmp/a"}, stays: true},
+		"through bash":                        {args: []string{"bash", "-c", "docker run alpine sh -c 'date > /tmp/a'"}, stays: true},
+		"output kept on this side":            {args: []string{"bash", "-c", "docker run alpine date > /tmp/a"}},
+		"next command":                        {args: []string{"bash", "-c", "docker run alpine date; touch /tmp/a"}},
+		"podman":                              {args: []string{"bash", "-c", "podman run alpine touch /tmp/a"}, stays: true},
+		"temporary folder of the container":   {args: []string{"docker", "run", "--tmpfs", "/tmp/a", "alpine", "touch", "/tmp/a/b"}},
+		"variable file":                       {args: []string{"docker", "run", "--env-file", dir + "/in/data.txt", "alpine", "date"}},
+		"build":                               {args: []string{"docker", "build", "-t", "run", dir + "/in"}},
+		"script that mounts":                  {args: []string{"bash", dir + "/mounts.sh"}, stays: true},
+		"script that mounts a variable":       {args: []string{"bash", dir + "/variable.sh"}, stays: true},
+		"variable mount without the script":   {args: []string{"bash", dir + "/variable-ok.sh"}},
+		"command over more lines":             {args: []string{"bash", dir + "/lines.sh"}, stays: true},
+		"text given to the container":         {args: []string{"bash", dir + "/heredoc.sh"}, stays: true},
+		"path after the text":                 {args: []string{"bash", dir + "/after-heredoc.sh"}},
+		"quotes over more lines":              {args: []string{"bash", dir + "/quotes.sh"}, stays: true},
+		"script as input":                     {args: []string{"bash", dir + "/input.sh"}, stays: true},
+		"compose exec":                        {args: []string{"bash", dir + "/compose.sh"}, stays: true},
+		"compose exec with output here":       {args: []string{"bash", dir + "/compose-ok.sh"}},
+		"copy into a container":               {args: []string{"bash", dir + "/copy.sh"}, stays: true},
+		"copy to a folder that is no problem": {args: []string{"bash", dir + "/copy-ok.sh"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, why := s.carry(t, tc.args...)
+			if strings.Contains(why, "inside a container") != tc.stays || (why != "") != tc.stays || (c == nil) != tc.stays {
+				t.Errorf("carry = %v, why = %q, want it to stay: %v", c != nil, why, tc.stays)
+			}
+		})
+	}
+}
+
 func TestCarryStaysForAVariable(t *testing.T) {
 	s := newSite(t, nil)
 	t.Setenv("RLOCK_TEST_DB", "here")
