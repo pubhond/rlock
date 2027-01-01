@@ -30,7 +30,15 @@ func TestMain(m *testing.M) {
 	case len(os.Args) > 1 && os.Args[1] == "job":
 		err = remote.JobCommand(context.Background(), filepath.Join(os.Getenv("FIXTURE"), "remote.json"), os.Args[2:])
 	default:
-		os.Exit(m.Run())
+		dir, err := os.MkdirTemp("", "rlock-test-")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Setenv("RLOCK_DIR", dir)
+		code := m.Run()
+		os.RemoveAll(dir)
+		os.Exit(code)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "[rlock]", err)
@@ -521,6 +529,117 @@ func TestJobWhoseWorkerDied(t *testing.T) {
 	}
 	if got := p.read("work/app/.rlock-artifacts/" + id + "/artifacts/half"); got != "half\n" {
 		t.Errorf("half = %q", got)
+	}
+}
+
+func (p pc) under(dir string) []string {
+	p.Helper()
+	var found []string
+	err := filepath.WalkDir(filepath.Join(p.dir, dir), func(at string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			found = append(found, strings.TrimPrefix(at, filepath.Join(p.dir, dir)+"/"))
+		}
+		return err
+	})
+	if err != nil {
+		p.Fatal(err)
+	}
+	return found
+}
+
+func TestCollectKeepsAgentFilesApart(t *testing.T) {
+	p := newPC(t)
+	p.write("remote.json", fmt.Sprintf(`{"host":"fixture","projects":{%q:{"artifacts":["web/report"]}}}`, p.src))
+	id := p.detach(remote.Job{}, `cd "$RLOCK_ARTIFACTS"; mkdir -p site/.claude; echo x > site/CLAUDE.md; echo x > site/.claude/settings.json; echo app > site/app.js; echo page > site/index.html; echo run > site/run.sh
+ln -s app.js site/link.js; cd - >/dev/null; mkdir -p web/report; echo x > web/report/Agents.md; echo page > web/report/index.html; exit 3`)
+	p.awaitStatus(id, "failed")
+	if _, err := p.ask("collect", id, "-clean"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"artifacts/site/.claude.held/settings.json", "artifacts/site/CLAUDE.md.held", "artifacts/site/app.js", "artifacts/site/index.html", "artifacts/site/run.sh",
+		"result.json", "run.log", "web/report/Agents.md.held", "web/report/index.html",
+	}
+	if got := p.under("work/app/.rlock-artifacts/" + id); !slices.Equal(got, want) {
+		t.Errorf("collected %q, want %q", got, want)
+	}
+}
+
+func TestCollectGoesOnWithArtifacts(t *testing.T) {
+	p := newPC(t)
+	p.write("bin/rsync", `#!/bin/bash
+for to; do :; done
+case "$*" in
+*/artifacts/*)
+    if [ ! -e "$FIXTURE/tried" ]; then touch "$FIXTURE/tried"; echo half > "$to/CLAUDE.md"; exit 20; fi
+    [ "$(cat "$to/CLAUDE.md")" = half ] || exit 9 ;;
+esac
+exec "$RSYNC_DOUBLE" "$@"
+`)
+	if err := os.Chmod(filepath.Join(p.dir, "bin/rsync"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	stand, err := filepath.Abs("testdata/jobs/rsync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RSYNC_DOUBLE", stand)
+	id := p.detach(remote.Job{}, `echo whole > "$RLOCK_ARTIFACTS/CLAUDE.md"`)
+	p.awaitStatus(id, "succeeded")
+	if _, err := p.ask("collect", id, "-clean"); err == nil {
+		t.Error("nobody is told that the transfer broke off")
+	}
+	for _, name := range p.under("work/app") {
+		if strings.HasSuffix(name, "CLAUDE.md") {
+			t.Errorf("%s waits in the checkout", name)
+		}
+	}
+	if _, err := p.ask("collect", id, "-clean"); err != nil {
+		t.Error(err)
+	}
+	if got := p.read("work/app/.rlock-artifacts/" + id + "/artifacts/CLAUDE.md.held"); got != "whole\n" {
+		t.Errorf("artifact = %q", got)
+	}
+}
+
+func TestCollectTakesTheRestToo(t *testing.T) {
+	p := newPC(t)
+	id := p.detach(remote.Job{}, `echo theirs > edited; echo made > "$RLOCK_ARTIFACTS/made"; exit 3`)
+	p.awaitStatus(id, "failed")
+	p.write("work/app/edited", "mine\n")
+	saved := "work/app/.rlock-artifacts/" + id
+	if err := os.MkdirAll(filepath.Join(p.dir, saved), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p.write(saved+"/returned", "in the way")
+	out, err := p.ask("collect", id, "-clean")
+	if err == nil || !strings.Contains(err.Error(), "edited") || !strings.Contains(out, "collected "+id) {
+		t.Errorf("collect = %q, err = %v", out, err)
+	}
+	if p.read(saved+"/artifacts/made") != "made\n" || p.read(saved+"/run.log") == "missing" {
+		t.Errorf("collected only %q", p.under(saved))
+	}
+	if !exists(p.jobDir(id)) {
+		t.Error("the job was removed, and the file with it")
+	}
+}
+
+func TestCollectTakesNewFilesOfAnAccentedFolder(t *testing.T) {
+	p := newPC(t)
+	if err := os.Mkdir(filepath.Join(p.src, "men\u00fa"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p.write("work/app/men\u00fa/old", "sent\n")
+	id := p.detach(remote.Job{}, `echo new > menú/new; echo new > menú.txt`)
+	p.awaitStatus(id, "succeeded")
+	if _, err := p.ask("collect", id, "-clean"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.read("work/app/men\u00fa/new"); got != "new\n" {
+		t.Errorf("new = %q", got)
+	}
+	if got := p.read("work/app/.rlock-artifacts/" + id + "/returned/src/men\u00fa.txt"); got != "new\n" || p.read("work/app/men\u00fa.txt") != "missing" {
+		t.Errorf("kept = %q", got)
 	}
 }
 

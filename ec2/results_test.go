@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,27 @@ func TestResultsStayOutOfTheCheckout(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo, ".rlock-artifacts")); !os.IsNotExist(err) {
 		t.Errorf("the checkout has results: %v", err)
+	}
+}
+
+func TestBatchResultsKeepAgentFilesApart(t *testing.T) {
+	dir, repo, c := workerHome(t, adhocWorker)
+	writeFiles(t, dir, map[string]string{"rsync": `#!/bin/sh
+for to; do :; done
+case "$to" in rlock@*) exit 0;; esac
+mkdir -p "$to/main/files/site" "$to/main/other" "$to/.claude"
+for name in run.log files/CLAUDE.md files/site/app.js other/x; do echo x > "$to/main/$name"; done
+echo x > "$to/.claude/settings.json"; echo '{"code":0}' > "$to/done.json"
+`})
+	if code, err := c.Run(t.Context(), repo, []string{"true"}, ec2.Options{Wait: time.Hour}); err != nil || code != 7 {
+		t.Fatalf("run = %d, %v", code, err)
+	}
+	records := ec2.Records(filepath.Join(dir, "config.json"))
+	if len(records) != 1 {
+		t.Fatalf("records = %+v", records)
+	}
+	if got := heldNames(t, records[0].Dir()); !slices.Equal(got, []string{"done.json", "main/files/CLAUDE.md.held", "main/files/site/app.js", "main/run.log"}) {
+		t.Errorf("results = %q", got)
 	}
 }
 

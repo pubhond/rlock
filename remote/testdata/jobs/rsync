@@ -1,12 +1,13 @@
 #!/bin/bash
 # Stand-in for rsync: knows only the ways in which rlock calls it.
 set -eu
-list='' words=() safe=''
+list='' words=() links=''
 while (($#)); do
     case "$1" in
         -e) shift ;;
         --files-from=*) list="${1#*=}" ;;
-        --safe-links) safe=1 ;;
+        --*) ;;
+        -*l*) links=1 ;;
         -*) ;;
         *) words+=("$1") ;;
     esac
@@ -23,4 +24,4 @@ if [[ -n "$list" ]]; then
 fi
 mkdir -p "$to"
 if [[ "$from" = */ ]]; then cp -a "$from." "$to"; else cp -a "$from" "$to"; fi
-if [[ -n "$safe" ]]; then find "$to" -type l -lname '/*' -delete; fi
+if [[ -z "$links" ]]; then find "$to" -type l -delete; fi

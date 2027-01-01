@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ const (
 )
 
 var (
-	heldBack    = setOfNames(strings.Join(AgentFolders, " ") + " .gemini .cursor .vscode .idea .husky .devcontainer claude.md claude.local.md agents.md agents.override.md gemini.md .mcp.json .cursorrules .envrc .rlock.json")
+	heldBack    = setOfNames(strings.Join(AgentFolders, " ") + " .git .gemini .cursor .windsurf .zed .vscode .idea .husky .githooks .devcontainer claude.md claude.local.md agents.md agents.override.md gemini.md copilot-instructions.md opencode.json .mcp.json .cursorrules .windsurfrules .envrc .mise.toml mise.toml .pre-commit-config.yaml lefthook.yml .lefthook.yml .pnpmfile.cjs .yarnrc.yml .rlock.json")
 	sameLetters = strings.NewReplacer("\u00df", "ss", "\u1e9e", "ss", "\u017f", "s", "\ufb00", "ff", "\ufb01", "fi", "\ufb02", "fl", "\ufb03", "ffi", "\ufb04", "ffl", "\ufb05", "st", "\ufb06", "st")
 	sharedByAll = regexp.MustCompile(`^/(?:[^/]*|(?:home|Users)/[^/]+|var/(?:tmp|folders(?:/[^/]+){0,3}))$`)
 	buildFiles  = setOfNames("makefile gnumakefile justfile rakefile gemfile dockerfile package.json go.mod cargo.toml pyproject.toml setup.cfg pom.xml build.gradle cmakelists.txt taskfile.yml taskfile.yaml compose.yml compose.yaml docker-compose.yml docker-compose.yaml")
@@ -150,20 +151,21 @@ func plainFile(root, name string) error {
 	return nil
 }
 
-func (p Plan) putBack(names []string, wanted map[string]target, files, shipped, job string, keep func() (string, error)) error {
+func (p Plan) putBack(names []string, wanted map[string]target, files, shipped, job string, apart func() (string, error)) error {
 	var failed error
 	for _, name := range names {
 		to := wanted[name]
-		if err := plainFile(files, name); err != nil {
+		from := filepath.Join(files, heldName(name))
+		if err := plainFile(files, heldName(name)); err != nil {
 			failed = errors.Join(failed, fmt.Errorf("%s was not copied back: %s", printable(to.path()), printable(err.Error())))
 			continue
 		}
-		changed, err := p.replace(filepath.Join(files, name), filepath.Join(shipped, name), to, job)
+		changed, err := p.replace(from, filepath.Join(shipped, name), to, job)
 		if err != nil {
-			dir, e := keep()
+			dir, e := apart()
 			kept := ""
 			if e == nil {
-				kept, e = p.keep(filepath.Join(files, name), dir, name)
+				kept, e = keep(from, dir, name)
 			}
 			if e != nil {
 				failed = errors.Join(failed, fmt.Errorf("%s was not copied back: %s, and keeping it apart failed: %s", printable(to.path()), printable(err.Error()), printable(e.Error())))
@@ -206,6 +208,8 @@ func (p Plan) replace(from, shipped string, to target, job string) (bool, error)
 		return false, errors.New("rlock does not write programs and build files outside a project")
 	case err != nil:
 		return false, err
+	case !sentAs(strings.TrimSuffix(shipped, "/"+to.rel), to.rel):
+		return false, errors.New("its name has letters that a disk can read in more than one way, and nothing of that name was sent")
 	}
 	into, err := openFolder(to.root, dir, true)
 	if err != nil {
@@ -341,14 +345,34 @@ func sameContent(a, b string) (bool, error) {
 	}
 }
 
-func (p Plan) keep(from, dir, name string) (string, error) {
-	parts := strings.Split(name, "/")
-	for i, part := range parts {
-		if heldBack[folded(part)] {
-			parts[i] += heldSuffix
+func sentAs(root, rel string) bool {
+	for part := range strings.SplitSeq(rel, "/") {
+		if !plainLetters(part) {
+			entries, err := os.ReadDir(root)
+			if err != nil || !slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == part }) {
+				return false
+			}
+		}
+		root = filepath.Join(root, part)
+	}
+	return true
+}
+
+func plainLetters(name string) bool {
+	return !strings.ContainsFunc(name, func(r rune) bool { return r > unicode.MaxASCII })
+}
+
+func throughLink(dir string) bool {
+	for ; path.Dir(dir) != "/" && dir != "/"; dir = path.Dir(dir) {
+		if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return true
 		}
 	}
-	name = strings.Join(parts, "/")
+	return false
+}
+
+func keep(from, dir, name string) (string, error) {
+	name = heldName(name)
 	into, err := openFolder(dir, path.Dir(name), true)
 	if err != nil {
 		return "", err

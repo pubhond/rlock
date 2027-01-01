@@ -210,7 +210,7 @@ func inEnvironment(p string) bool {
 	return false
 }
 
-// returnDir makes the folder that returned files land in first. Checkpoints can be larger than /tmp,
+// returnDir makes the folder that returned files wait in. Checkpoints can be larger than /tmp,
 // and from the project's own drive they can be moved into place without another copy.
 func (p Plan) returnDir(id string) (string, error) {
 	if !p.bundle.cfg.MLSync {

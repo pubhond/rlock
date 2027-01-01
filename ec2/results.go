@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/remote"
 )
 
 const resultsKept = 14 * 24 * time.Hour
@@ -32,6 +35,20 @@ func Saved(global, id string) (code int, ok bool, err error) {
 	}
 	fmt.Fprintln(os.Stderr, "[rlock] results in", r.Dir())
 	return code, true, nil
+}
+
+func received(name string) string {
+	parts := strings.SplitN(name, "/", 3)
+	if len(parts) == 2 && slices.Contains([]string{"run.log", "result.json", "started", "changes.json"}, parts[1]) || len(parts) == 3 && (parts[1] == "files" || parts[1] == "returned") {
+		return name
+	}
+	return ""
+}
+
+func (c connection) results(ctx context.Context, key, id, dst string) error {
+	return remote.Receive(key, dst, func(dir string) error {
+		return c.sync(ctx, dir, "jobs/"+id+"/results", false)
+	}, received)
 }
 
 func (r Record) Dir() string {

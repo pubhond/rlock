@@ -485,6 +485,7 @@ func (c *jobCommand) collect(args []string) error {
 	if err := sub.checkRoot(); err != nil {
 		return err
 	}
+	var returned error
 	rec, err := p.Result(id)
 	if err != nil {
 		if s.ExitCode != nil {
@@ -492,29 +493,34 @@ func (c *jobCommand) collect(args []string) error {
 		}
 		fmt.Fprintln(os.Stderr, "[rlock] this job left no result, so the files it changed are not known. Collecting its log and artifacts only.")
 		rec = history.Run{Host: p.Host, JobID: id, Command: s.Command, Project: s.Project, Resource: s.Resource, Start: s.QueuedAt, Outcome: history.Interrupted, ExitCode: noResultCode}
-	} else if err := sub.bringBack(c.ctx); err != nil {
-		return err
+	} else {
+		returned = sub.bringBack(c.ctx)
 	}
-	if !p.collect(c.ctx, id, rec) || !p.pullArtifacts(c.ctx, s) {
-		return fmt.Errorf("not everything of job %s could be copied, it is still on %s", id, p.Host)
+	saved := p.collect(c.ctx, id, rec)
+	if !p.pullArtifacts(c.ctx, s) || !saved {
+		return errors.Join(returned, fmt.Errorf("not everything of job %s could be copied, it is still on %s", id, p.Host))
 	}
 	r := collection{JobID: id, Host: p.Host, Status: s.Status, ExitCode: s.ExitCode, Artifacts: s.Artifacts}
 	if dir := filepath.Join(p.Root, ".rlock-artifacts", id); isDir(dir) {
 		r.Directory = dir
 	}
-	if *clean {
+	if *clean && returned == nil {
 		if err := p.command(c.ctx, "clean", id).Run(); err != nil {
 			return fmt.Errorf("everything was copied, but job %s could not be removed from %s: %w", id, p.Host, err)
 		}
 		forget(id)
 		r.Removed = true
 	}
-	return c.print(r, func(w io.Writer) {
+	shown := c.print(r, func(w io.Writer) {
 		fmt.Fprintf(w, "collected %s (%s)\n", id, r.Status)
 		if r.Directory != "" {
 			fmt.Fprintln(w, "files:", r.Directory)
 		}
 	})
+	if returned != nil {
+		returned = fmt.Errorf("not every file that job %s changed was copied back, it is still on %s: %w", id, p.Host, returned)
+	}
+	return errors.Join(returned, shown)
 }
 
 func isDir(path string) bool {
@@ -564,10 +570,10 @@ func (p Plan) keepApart(ctx context.Context, id string, names []string, gone map
 	var failed error
 	for _, name := range names {
 		here := printable(gone[name].path())
-		err := plainFile(files, name)
+		err := plainFile(files, heldName(name))
 		kept := ""
 		if err == nil {
-			kept, err = p.keep(filepath.Join(files, name), dir, name)
+			kept, err = keep(filepath.Join(files, heldName(name)), dir, name)
 		}
 		if err != nil {
 			failed = errors.Join(failed, fmt.Errorf("%s was deleted here while the job ran, and keeping the version from %s failed: %s", here, p.Host, printable(err.Error())))
@@ -586,12 +592,11 @@ func (p Plan) pullArtifacts(ctx context.Context, s JobStatus) bool {
 	dir, err := artifactDir(p.Root, s.JobID)
 	out := filepath.Join(dir, artifactsName)
 	if err == nil {
-		err = os.MkdirAll(out, 0700)
-	}
-	if err == nil {
-		pull := exec.CommandContext(ctx, "rsync", "-rlt", "--safe-links", "--partial", "-e", "ssh "+sshOptions, p.Host+":"+workspace(s.JobID)+"/"+artifactsName+"/", out+"/")
-		pull.Stderr = os.Stderr
-		err = pull.Run()
+		err = Receive(s.JobID+"-artifacts", out, func(dir string) error {
+			pull := exec.CommandContext(ctx, "rsync", "-rt", "--partial", "-e", "ssh "+sshOptions, p.Host+":"+workspace(s.JobID)+"/"+artifactsName+"/", dir+"/")
+			pull.Stderr = os.Stderr
+			return pull.Run()
+		}, func(name string) string { return name })
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "[rlock] could not copy the artifacts, retained job", s.JobID, err)

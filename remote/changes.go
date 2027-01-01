@@ -15,11 +15,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
 	changesFile = "changes"
 	maxReturned = 5000
+	oddName     = "their names have characters that nobody sees, or are not plain paths"
+	forAll      = "everything shares that folder, so name a folder of your own in the command"
 )
 
 type stamp struct {
@@ -97,10 +100,12 @@ func (c *Changes) dropIgnored(job string, trees []string, before map[string]stam
 	}
 	scratch, err := os.MkdirTemp("", "rlock-ignore-")
 	if err != nil {
+		c.Unchecked = slices.Sorted(maps.Keys(created))
 		return err
 	}
 	defer os.RemoveAll(scratch)
 	if out, err := exec.Command("git", "init", "-q", scratch).CombinedOutput(); err != nil {
+		c.Unchecked = slices.Sorted(maps.Keys(created))
 		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
 	}
 	drop := map[string]bool{}
@@ -163,9 +168,15 @@ func (p Plan) pull(ctx context.Context, id string, names []string) (files string
 	if err := os.Mkdir(files, 0700); err != nil {
 		return "", nil, err
 	}
-	pull := exec.CommandContext(ctx, "rsync", "-rtz", "--files-from="+list, "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/", files+"/")
-	pull.Stderr = os.Stderr
-	if err := pull.Run(); err != nil {
+	err = Receive(id+"-returned", files, func(dir string) error {
+		pull := exec.CommandContext(ctx, "rsync", "-rtz", "--files-from="+list, "-e", "ssh "+sshOptions, p.Host+":"+workspace(id)+"/", dir+"/")
+		pull.Stderr = os.Stderr
+		if err := pull.Run(); err != nil && !partial(err) {
+			return err
+		}
+		return nil
+	}, func(name string) string { return name })
+	if err != nil {
 		return "", nil, fmt.Errorf("copy changed files: %w", err)
 	}
 	return files, func() { os.RemoveAll(staging) }, nil
@@ -189,6 +200,16 @@ func (p Plan) returning(ctx context.Context, c Changes) ([]string, map[string]ta
 	}
 	wanted, err := p.wanted(ctx, changed)
 	failed = errors.Join(failed, err)
+	var odd, shared []string
+	for _, name := range changed {
+		if !wellFormed(name) {
+			odd = append(odd, name)
+		} else if _, ok := wanted[name]; !ok && p.bundle.sharedByAll(name) {
+			shared = append(shared, strings.TrimPrefix(name, outsideDir))
+		}
+	}
+	leftOut(odd, oddName)
+	leftOut(shared, forAll)
 	if len(wanted) > maxReturned {
 		return nil, nil, errors.Join(failed, fmt.Errorf("the job changed %d files, too many to copy back", len(wanted)))
 	}
@@ -200,7 +221,9 @@ func notChecked(t tree, err error) error {
 }
 
 func wellFormed(name string) bool {
-	return name == path.Clean(name) && filepath.IsLocal(name) && !strings.ContainsAny(name, "\x00\n\r")
+	return name == path.Clean(name) && filepath.IsLocal(name) && !strings.ContainsFunc(name, func(r rune) bool {
+		return r == 0 || r == '\n' || r == '\r' || unicode.Is(unicode.Cf, r)
+	})
 }
 
 func (p Plan) wanted(ctx context.Context, names []string) (map[string]target, error) {
@@ -274,7 +297,7 @@ func covers(folders []string, name string) bool {
 }
 
 func (b *bundle) stays(project Project, rel string) bool {
-	return excluded(folded(rel), nil) || b.skips(project, rel) || b.cfg.MLSync && builtByPython(folded(rel)) && !slices.Contains(project.Include, rel)
+	return excluded(folded(rel), nil) || b.skips(project, rel) || b.cfg.MLSync && (secret(folded(rel)) || builtByPython(folded(rel)) && !slices.Contains(project.Include, rel))
 }
 
 func (b *bundle) elsewhere(dst string, t tree) bool {
@@ -313,12 +336,21 @@ func (b *bundle) outside(name string) (target, bool) {
 	switch {
 	case instructs(dst):
 		to.held = "rlock does not change files that tell an agent or an editor what to do"
-	case b.omits(dst):
+	case b.omits(dst) || b.omits(folded(dst)):
 		return target{}, false
+	case throughLink(root):
+		to.held = "rlock does not write through a link"
 	case hiddenAtHome(dst):
 		to.held = "rlock does not change hidden files in your home folder"
 	}
 	return to, true
+}
+
+func (b *bundle) sharedByAll(name string) bool {
+	rest, ok := strings.CutPrefix(name, outsideDir+"/")
+	return ok && slices.ContainsFunc(b.shared, func(dir string) bool {
+		return within("/"+rest, dir) && (b.broad(dir) || sharedByAll.MatchString(dir))
+	})
 }
 
 func (t tree) ignored(ctx context.Context, names []string, env ...string) (map[string]bool, error) {

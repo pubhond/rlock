@@ -142,6 +142,13 @@ func digest(path string, copyTo io.Writer) (string, error) {
 // was sent are put there, so every other file counts as changed here and is kept.
 // It returns the files that were sent but have been deleted here since.
 func (s submission) asSent(changed []string, dst string) (deleted []string, err error) {
+	for name := range s.Sent {
+		if dir := filepath.Dir(name); !plainLetters(dir) && filepath.IsLocal(dir) {
+			if err := os.MkdirAll(filepath.Join(dst, dir), 0700); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, name := range changed {
 		want, known := s.Sent[name]
 		if !known || !filepath.IsLocal(name) {
