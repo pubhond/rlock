@@ -247,6 +247,23 @@ class QueueChangesTest(unittest.TestCase):
         self.assertEqual(worker.expected_wait("c" * 24), 1200)
         self.assertEqual(worker.expected_wait("b" * 24), 0)
 
+    def test_a_folder_that_cannot_be_removed_does_not_stop_the_next_job(self):
+        batch = self.batch("a" * 24, args=("sh", "-c", "ls .."))
+        (self.root / "tools").mkdir()
+        stuck = worker.WORK / "slot-0/src/build"
+        stuck.mkdir(parents=True)
+        (stuck / "made-by-a-container").touch()
+        stuck.chmod(0o500)
+        self.addCleanup(
+            lambda: [p.chmod(0o700) for p in worker.WORK.glob("*/src/build")]
+        )
+        with patch.object(worker, "POD", "runpod"):
+            job = json.loads((batch / "job.json").read_text())
+            worker.run(batch, job, "main", 0, 1)
+        result = json.loads((batch / "results/main/result.json").read_text())
+        log = (batch / "results/main/run.log").read_text()
+        self.assertEqual((result["code"], log.split()), (0, ["src", "tmp"]))
+
     def test_a_pod_runs_without_database_services(self):
         batch = self.batch(
             "a" * 24,
