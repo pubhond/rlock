@@ -479,7 +479,7 @@ func TestRetireKeepsResults(t *testing.T) {
 	if len(w.notices) != 1 {
 		t.Errorf("notices %q", w.notices)
 	}
-	w.now = w.now.Add(5*time.Hour + 46*time.Minute)
+	w.now = w.now.Add(pastLimit)
 	w.tidy()
 	w.clean()
 	if r, _, _ := w.record(jobA); !r.Lost {
