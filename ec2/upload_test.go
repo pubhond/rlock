@@ -17,7 +17,7 @@ func TestUploadExclusions(t *testing.T) {
 	root, repo := t.TempDir(), t.TempDir()
 	linked := filepath.Join(t.TempDir(), "linked")
 	for name, body := range map[string]string{
-		"main.go": "package main", "private/data.csv": "1", "private/needed.csv": "2", "private/.env": "3", ".claude/notes.md": "4",
+		"main.go": "package main", "private/data.csv": "1", "private/needed.csv": "2", ".pypirc": "x", ".kube/config": "x", "ci/.docker/config.json": "x", "private/.env": "3", ".claude/notes.md": "4",
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0700); err != nil {
 			t.Fatal(err)

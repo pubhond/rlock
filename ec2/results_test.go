@@ -199,3 +199,17 @@ func TestDeletedWorker(t *testing.T) {
 		t.Errorf("run = %v", err)
 	}
 }
+
+func TestNoBatchIsSentWithAnOldRsync(t *testing.T) {
+	dir, repo, c := workerHome(t, adhocWorker)
+	writeFiles(t, dir, map[string]string{
+		"ssh":   "#!/bin/sh\ntouch \"$STUB/called\"\n",
+		"rsync": "#!/bin/sh\necho 'rsync  version 3.2.7  protocol version 31'\n",
+	})
+	if code, err := c.Run(t.Context(), repo, []string{"true"}, ec2.Options{Wait: time.Hour}); code != 2 || err == nil || !strings.Contains(err.Error(), "rsync") {
+		t.Errorf("run = %d, %v", code, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "called")); !os.IsNotExist(err) {
+		t.Errorf("the worker was asked: %v", err)
+	}
+}

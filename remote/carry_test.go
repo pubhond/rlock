@@ -742,19 +742,40 @@ func TestCarryStaysForAPrivateModule(t *testing.T) {
 	}
 }
 
+func TestCarryStaysForALinkIntoTheHomeFolder(t *testing.T) {
+	s := newSite(t, nil)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	put(t, home, map[string]string{".config/gh/hosts.yml": "token"})
+	for link, target := range map[string]string{"hosts": ".config/gh/hosts.yml", "conf": ".config"} {
+		if err := os.Symlink(filepath.Join(home, target), filepath.Join(s.scripts, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"hosts", "conf", "conf/gh/hosts.yml"} {
+		if _, why := s.carry(t, "cat", filepath.Join(s.scripts, name)); !strings.Contains(why, "credentials") {
+			t.Errorf("%s: why = %q", name, why)
+		}
+	}
+}
+
 func TestCarrySendsPrivatePackages(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("GOPRIVATE", "example.com/ours/*")
 	t.Setenv("GOMODCACHE", cache)
 	t.Setenv("GOFLAGS", "")
 	put(t, cache, map[string]string{
-		"cache/download/example.com/ours/!lib/@v/v1.2.3.info":  "info",
-		"cache/download/example.com/ours/!lib/@v/v1.2.3.mod":   "mod",
-		"cache/download/example.com/ours/!lib/@v/v1.2.3.zip":   "zip",
-		"cache/download/example.com/ours/!lib/@v/v1.0.0.zip":   "an older version",
-		"cache/download/example.com/ours/deep/@v/v0.1.0.mod":   "only its requirements",
-		"cache/download/example.com/theirs/lib/@v/v1.0.0.zip":  "not ours",
-		"cache/download/example.com/ours/other/@v/v1.0.0.lock": "",
+		"cache/download/example.com/ours/!lib/@v/v1.2.3.info":                           "info",
+		"cache/download/example.com/ours/!lib/@v/v1.2.3.mod":                            "mod",
+		"cache/download/example.com/ours/!lib/@v/v1.2.3.zip":                            "zip",
+		"cache/download/example.com/ours/!lib/@v/v1.0.0.zip":                            "an older version",
+		"cache/download/example.com/ours/!lib/v2/@v/v2.0.0.zip":                         "zip",
+		"cache/download/example.com/ours/old/@v/v3.0.0+incompatible.zip":                "zip",
+		"cache/download/example.com/ours/pre/@v/v0.0.0-20261201120000-abcdef012345.zip": "zip",
+		"cache/download/example.com/ours/deep/@v/v0.1.0.mod":                            "only its requirements",
+		"cache/download/example.com/theirs/lib/@v/v1.0.0.zip":                           "not ours",
+		"cache/download/example.com/ours/other/@v/v1.0.0.lock":                          "",
+		`cache/download/example.com/ours/x\..\y/@v/v1.0.0.zip`:                          "zip",
 	})
 	wheels := t.TempDir()
 	put(t, wheels, map[string]string{"acme-1.0-py3-none-any.whl": "wheel"})
@@ -770,6 +791,12 @@ func TestCarrySendsPrivatePackages(t *testing.T) {
 	}
 	ours := []string{"example.com/ours/*"}
 	goEnv := map[string]string{"GOPROXY": "file:///job/rlock-packages/go-modules,https://proxy.golang.org,direct", "GONOPROXY": "none", "GONOSUMDB": "example.com/ours/*"}
+	gomod := func(lines string) map[string]string {
+		return map[string]string{"api/go.mod": "module app\n\ngo 1.26\n\n" + lines + "\n"}
+	}
+	gosum := func(module, version string) map[string]string {
+		return map[string]string{"api/go.mod": "module app\n\ngo 1.26\n", "api/go.sum": module + " " + version + " h1:x=\n"}
+	}
 	for name, tc := range map[string]struct {
 		settings map[string]any
 		files    map[string]string
@@ -792,6 +819,20 @@ func TestCarrySendsPrivatePackages(t *testing.T) {
 		"a folder that is gone": {settings: map[string]any{"send_folders": map[string]string{"PIP_FIND_LINKS": "/no/such/folder"}}, args: []string{"pytest"}, why: "no folder"},
 		"no variable name":      {settings: map[string]any{"send_folders": map[string]string{"../x": wheels}}, args: []string{"pytest"}, why: "name of a variable"},
 		"a folder with a login": {settings: map[string]any{"send_folders": map[string]string{"NPM_CONFIG_CACHE": secrets}}, args: []string{"npm", "test"}, fails: true},
+		"other forms of versions": {settings: map[string]any{"send_go_modules": ours}, files: map[string]string{
+			"api/go.mod": "module app\n\ngo 1.26\n",
+			"api/go.sum": "example.com/ours/Lib/v2 v2.0.0 h1:x=\nexample.com/ours/old v3.0.0+incompatible h1:x=\nexample.com/ours/pre v0.0.0-20261201120000-abcdef012345/go.mod h1:x=\n",
+		}, args: []string{"go", "test", "./..."}, wantEnv: goEnv,
+			sent:    []string{"go-modules/example.com/ours/!lib/v2/@v/v2.0.0.zip", "go-modules/example.com/ours/old/@v/v3.0.0+incompatible.zip", "go-modules/example.com/ours/pre/@v/v0.0.0-20261201120000-abcdef012345.zip"},
+			modules: []string{"example.com/ours/Lib/v2@v2.0.0", "example.com/ours/old@v3.0.0+incompatible", "example.com/ours/pre@v0.0.0-20261201120000-abcdef012345"}},
+		"sum that climbs out":         {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/../theirs/lib", "v1.0.0"), args: []string{"go", "test", "./..."}},
+		"sum with a dot part":         {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/./Lib", "v1.2.3"), args: []string{"go", "test", "./..."}},
+		"sum with an empty part":      {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours//Lib", "v1.2.3"), args: []string{"go", "test", "./..."}},
+		"sum with a backslash":        {settings: map[string]any{"send_go_modules": ours}, files: gosum(`example.com/ours/x\..\y`, "v1.0.0"), args: []string{"go", "test", "./..."}},
+		"sum with a marked letter":    {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/!lib", "v1.2.3"), args: []string{"go", "test", "./..."}},
+		"sum with a climbing version": {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/deep", "../../../theirs/lib/@v/v1.0.0"), args: []string{"go", "test", "./..."}},
+		"go.mod that climbs out":      {settings: map[string]any{"send_go_modules": ours}, files: gomod("require example.com/ours/../theirs/lib v1.0.0"), args: []string{"go", "test", "./..."}},
+		"replacement that climbs out": {settings: map[string]any{"send_go_modules": ours}, files: gomod("require example.com/public/lib v1.0.0\n\nreplace example.com/public/lib => example.com/ours/../theirs/lib v1.0.0"), args: []string{"go", "test", "./..."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range tc.env {

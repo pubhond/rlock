@@ -23,6 +23,9 @@ const (
 )
 
 func Receive(key, to string, pull func(dir string) error, pick func(name string) string) error {
+	if err := CheckRsync(); err != nil {
+		return err
+	}
 	dir, release, err := incoming(key)
 	if err != nil {
 		return err

@@ -69,6 +69,20 @@ func (t tree) shipGit(ctx context.Context, host, at, objects, text string) error
 	if err != nil {
 		return err
 	}
+	var secrets bytes.Buffer
+	for name := range strings.SplitSeq(tracked, "\x00") {
+		if secret(name) {
+			secrets.WriteString(name + "\x00")
+		}
+	}
+	if secrets.Len() > 0 {
+		if _, err := t.run(ctx, env, &secrets, "--literal-pathspecs", "reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul", "HEAD"); err != nil {
+			return err
+		}
+		if tracked, err = t.run(ctx, env, nil, "ls-files", "-z"); err != nil {
+			return err
+		}
+	}
 	var withheld bytes.Buffer
 	for name := range strings.SplitSeq(tracked, "\x00") {
 		if name == "" {

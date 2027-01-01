@@ -39,6 +39,15 @@ func (c *Carry) Packages(dst, at string, env map[string]string) ([]string, error
 
 func (m goModule) String() string { return m.path + "@" + m.version }
 
+func (m goModule) plain() bool {
+	for _, name := range []string{m.path, m.version} {
+		if name == "." || name != path.Clean(name) || !filepath.IsLocal(name) || strings.ContainsAny(name, `\!`) {
+			return false
+		}
+	}
+	return !strings.Contains(m.version, "/")
+}
+
 func (m goModule) cached(cache, ending string) string {
 	return filepath.Join(cache, "cache", "download", EscapeModule(m.path), "@v", EscapeModule(m.version)+ending)
 }
@@ -237,8 +246,8 @@ func requiredModules(file string, patterns []string) []goModule {
 				break
 			}
 		}
-		if r.Version != "" && covered(patterns, r.Path) {
-			found = append(found, goModule{r.Path, r.Version})
+		if m := (goModule{r.Path, r.Version}); m.plain() && covered(patterns, m.path) {
+			found = append(found, m)
 		}
 	}
 	return found
@@ -252,8 +261,12 @@ func summedModules(file string, patterns []string) []goModule {
 	defer f.Close()
 	var found []goModule
 	for lines := bufio.NewScanner(f); lines.Scan(); {
-		if words := strings.Fields(lines.Text()); len(words) == 3 && covered(patterns, words[0]) {
-			found = append(found, goModule{words[0], strings.TrimSuffix(words[1], "/go.mod")})
+		words := strings.Fields(lines.Text())
+		if len(words) != 3 {
+			continue
+		}
+		if m := (goModule{words[0], strings.TrimSuffix(words[1], "/go.mod")}); m.plain() && covered(patterns, m.path) {
+			found = append(found, m)
 		}
 	}
 	return found

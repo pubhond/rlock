@@ -297,7 +297,7 @@ func covers(folders []string, name string) bool {
 }
 
 func (b *bundle) stays(project Project, rel string) bool {
-	return excluded(folded(rel), nil) || b.skips(project, rel) || b.cfg.MLSync && (secret(folded(rel)) || builtByPython(folded(rel)) && !slices.Contains(project.Include, rel))
+	return excluded(folded(rel), nil) || b.skips(project, rel) || b.cfg.MLSync && builtByPython(folded(rel)) && !slices.Contains(project.Include, rel)
 }
 
 func (b *bundle) elsewhere(dst string, t tree) bool {
