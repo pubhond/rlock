@@ -81,7 +81,9 @@ func TestCarryStays(t *testing.T) {
 		"commit.sh":    "git commit -m x\n",
 		"docker.sh":    "docker exec db psql -c 'select 1'\n",
 		".kube/config": "x", "application_default_credentials.json": "x",
-		"stack.sh": "docker run -d --name db postgres\ndocker exec db psql -c 'select 1'\n",
+		"stack.sh":    "docker run -d --name db postgres\ndocker exec db psql -c 'select 1'\n",
+		"function.sh": "compose() { docker compose -p test \"$@\"; }\ncompose down || true\ncompose up -d --wait\ndocker exec test-db-1 psql -c 'select 1'\n",
+		"remark.sh":   "# compose up must have been run\ndocker exec db psql -c 'select 1'\n",
 	})
 	for name, tc := range map[string]struct {
 		args []string
@@ -96,6 +98,8 @@ func TestCarryStays(t *testing.T) {
 		"another project":       {args: []string{"cat", other + "/file"}, why: "not approved"},
 		"container on this Mac": {args: []string{"bash", s.scripts + "/docker.sh"}, why: "container"},
 		"its own container":     {args: []string{"bash", s.scripts + "/stack.sh"}},
+		"its own by a function": {args: []string{"bash", s.scripts + "/function.sh"}},
+		"only a remark":         {args: []string{"bash", s.scripts + "/remark.sh"}, why: "container"},
 		"short hash":            {args: []string{"bash", "-c", "V=$(git rev-parse --short HEAD) make"}, why: "Git history"},
 		"branch name":           {args: []string{"bash", "-c", "git branch --show-current"}, why: "Git history"},
 		"options before log":    {args: []string{"bash", "-c", "git --no-pager log -1"}, why: "Git history"},

@@ -21,7 +21,7 @@ var (
 	callsGit        = regexp.MustCompile(`\bgit(?:\s+(?:-[Cc]\s+\S+|--?[a-zA-Z][\w-]*(?:=\S+)?))*\s+(add|am|apply|archive|bisect|blame|branch|bundle|cat-file|checkout|cherry-pick|clean|commit|commit-tree|describe|diff|diff-files|diff-index|diff-tree|fetch|for-each-ref|format-patch|fsck|gc|grep|log|ls-files|ls-tree|merge|merge-base|mv|name-rev|notes|pull|push|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|show-ref|stash|status|submodule|switch|symbolic-ref|tag|update-index|worktree|write-tree)(?:[^\w-][^\n;|&)]*|$|\n)`)
 	asksFolder      = regexp.MustCompile(`\srev-parse(?:\s+--(?:show-toplevel|show-prefix|show-cdup|is-inside-work-tree|git-dir))+\W*$`)
 	loadsModules    = regexp.MustCompile(`(?m)(?:^|[\s;&|("'])(?:go|golangci-lint|gremlins)\s`)
-	startsContainer = regexp.MustCompile(`\bdocker (?:container )?run\b|\b(?:docker compose|docker-compose)\b[^\n]*\b(?:up|run|start)\b|\b(?:supabase|testcontainers)\b`)
+	startsContainer = regexp.MustCompile(`\bdocker (?:container )?run\b|\b(?:docker compose|docker-compose)\b[^\n]*\b(?:up|run|start)\b|(?m:^|[;&|({])[ \t]*compose[ \t][^\n]*\b(?:up|run|start)\b|\b(?:supabase|testcontainers)\b`)
 )
 
 var AgentFolders = []string{".claude", ".codex", ".agents"}
