@@ -37,7 +37,7 @@ func TempDirs() []string {
 func scratch(cwd string, temp []string) bool {
 	own := FindUp(cwd, ".git")
 	if own == "" {
-		return FindUp(cwd, ProjectFile) == ""
+		return findProject(cwd) == ""
 	}
 	main := mainFolder(filepath.Dir(own))
 	if !within(main, temp) {

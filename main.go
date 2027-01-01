@@ -305,6 +305,9 @@ func runCmd(args []string, worker *workerRun, detached *workerRun) (code int) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "[rlock] config:", err)
 	}
+	if cfg.Refused != "" {
+		fmt.Fprintln(os.Stderr, "[rlock] config:", cfg.Refused)
+	}
 	// What another machine sent here, or what detached here, was checked where it was typed.
 	if worker == nil && detached == nil {
 		place := *target
@@ -1414,7 +1417,7 @@ func statusCmd(args []string) int {
 		worker, err = remote.Status(context.Background(), filepath.Join(filepath.Dir(match.GlobalPath()), "remote.json"))
 		states = worker.Resources
 		for i := range states {
-			states[i].Resource = worker.Host + " / " + states[i].Resource
+			states[i].Resource = worker.Host + " / " + lock.Printable(states[i].Resource, 80)
 		}
 	} else {
 		states, err = lock.List(lock.DefaultRoot())
@@ -1444,10 +1447,10 @@ func statusCmd(args []string) int {
 		for i, q := range s.Queue {
 			fmt.Printf("  #%d waiting %s: %s\n", i+1, q.Age(), q.Label())
 			if q.Why != "" {
-				fmt.Printf("     because %s\n", q.Why)
+				fmt.Printf("     because %s\n", lock.Printable(q.Why, 500))
 			}
 			if q.Stays != "" {
-				fmt.Printf("     not on EC2 because %s\n", q.Stays)
+				fmt.Printf("     not on EC2 because %s\n", lock.Printable(q.Stays, 500))
 			}
 		}
 		for _, l := range s.Light {
@@ -1497,7 +1500,7 @@ func followable(dir string) string {
 	}
 	var live []string
 	for _, job := range jobs {
-		live = append(live, fmt.Sprintf("%d %s", job.PID, job.Project))
+		live = append(live, fmt.Sprintf("%d %s", job.PID, joblog.Who(job.Project, "")))
 	}
 	return cmp.Or(strings.Join(live, ", "), "none")
 }
@@ -1539,21 +1542,18 @@ func historyCmd(args []string) int {
 }
 
 func short(cmd string, n int) string {
-	cmd = strings.Join(strings.Fields(cmd), " ")
-	if r := []rune(cmd); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return cmd
+	return lock.Printable(strings.Join(strings.Fields(cmd), " "), n)
 }
 
 func projectLabel(r history.Run) string {
+	who := lock.Printable(r.Project, 80)
 	if r.Host != "" {
-		r.Project += "@" + r.Host
+		who += "@" + lock.Printable(r.Host, 80)
 	}
 	if r.Worktree != "" {
-		return r.Project + " [" + r.Worktree + "]"
+		who += " [" + lock.Printable(r.Worktree, 80) + "]"
 	}
-	return r.Project
+	return who
 }
 
 func waited(r history.Run) string {

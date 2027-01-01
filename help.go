@@ -536,7 +536,7 @@ func pages(s, mine setup) []page {
 			usage: []string{"runpod status|list|collect <id>|cancel <id>|start|stop|delete -force"},
 			text: []string{
 				"A pod costs money while it runs, and its disk also while it is stopped. Only the user decides to use one. rlock run -target runpod rents or starts the pod when there is work.",
-				"status prints how the pod and its jobs stand, as JSON. list shows its batches. collect waits for a batch and brings its results here, and cancel stops one: both start a stopped pod. delete -force removes the pod and its disk, with all results that were not collected.",
+				"status prints how the pod and its jobs stand, as JSON. list shows its batches. collect waits for a batch and brings its results here, and cancel stops one: neither starts a stopped pod, so run rlock runpod start first. delete -force removes the pod and its disk, with all results that were not collected.",
 			},
 			examples: []example{{"runpod status", "show the pod without starting it"}, {"runpod delete -force", "end all costs of the pod"}},
 		},

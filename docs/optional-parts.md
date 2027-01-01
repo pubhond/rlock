@@ -46,7 +46,7 @@ A target is set up by its file: `remote.json` with a `host` for the PC, `ec2.jso
 
 `rlock targets` lists them. The Claude Code hook puts the rules in front of an agent when it stops a heavy command, and sending a run to a target repeats its rule. A billed target without a rule of its own reads "nothing unless the user asks for it".
 
-`allow` is enforced: rlock refuses to send there. `use_for` is advice that rlock cannot check. Starting a worker by hand (`rlock ec2 up`, `rlock ec2 start`, `rlock runpod start`) is refused too. The Claude Code hook asks you before an agent runs one of the two EC2 commands. `rlock job` still works for what was already sent.
+`allow` is enforced: rlock refuses to send there. `use_for` is advice that rlock cannot check. Starting a worker by hand (`rlock ec2 up`, `rlock ec2 start`, `rlock runpod start`) is refused too. The Claude Code hook asks you before an agent runs one of these, or `rlock run -target runpod`. `rlock job` still works for what was already sent, on a worker or pod that runs.
 
 ## Folders
 

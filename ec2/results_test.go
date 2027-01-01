@@ -199,3 +199,14 @@ func TestDeletedWorker(t *testing.T) {
 		t.Errorf("run = %v", err)
 	}
 }
+
+func TestBatchNamesAreOneSafeLine(t *testing.T) {
+	dir, repo, c := workerHome(t, adhocWorker)
+	if _, err := c.Run(t.Context(), repo, []string{"true"}, ec2.Options{Wait: time.Hour, Project: "a\nb\x1b[2J", Worktree: "c\rd"}); err != nil {
+		t.Fatal(err)
+	}
+	records := ec2.Records(filepath.Join(dir, "config.json"))
+	if len(records) != 1 || records[0].Project != "a b[2J" || records[0].Worktree != "c d" {
+		t.Errorf("records = %+v", records)
+	}
+}
