@@ -13,8 +13,8 @@ service, action, rest = args[0], args[1], args[2:]
 flags, name = {}, None
 for word in rest:
     if word.startswith("--"):
-        name = word[2:]
-        flags[name] = []
+        name, given, value = word[2:].partition("=")
+        flags[name] = [value] if given else []
     else:
         flags[name].append(word)
 
@@ -124,6 +124,14 @@ def answer(state):
                 ]
             }
         case "describe-spot-price-history":
+            if "query" in flags:
+                found = [
+                    price["SpotPrice"]
+                    for price in state["prices"]
+                    if price["AvailabilityZone"] == one("availability-zone")
+                    and price["InstanceType"] == one("instance-types")
+                ]
+                return found[-1] if found else None
             return {"SpotPriceHistory": state["prices"]}
         case "describe-instances":
             found = chosen(state["instances"])
