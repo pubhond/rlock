@@ -1,7 +1,7 @@
 # 🔒 rlock
 
 [![MIT licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![Go 1.26 or newer](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go 1.27.5 or newer](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 ![macOS and Linux](https://img.shields.io/badge/macOS%20%7C%20Linux-lightgrey)
 ![Works with Claude Code and Codex](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-8A63D2)
 
@@ -13,7 +13,7 @@
 
 ## 🚀 Quick start
 
-**1. Install it.** You need Git and [Go](https://go.dev/dl/) 1.26 or newer.
+**1. Install it.** You need Git and [Go](https://go.dev/dl/) 1.27.5 or newer.
 
 ```sh
 go install github.com/pubhond/rlock@latest
