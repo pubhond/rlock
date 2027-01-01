@@ -1,0 +1,20 @@
+{
+  "*": {
+    "RLOCK_CPUS": "0-7",
+    "RLOCK_HOT_CPUS": "0-5",
+    "RLOCK_JOBS": "2",
+    "RLOCK_MEMORY_GB": "8",
+    "RLOCK_CLEANUP": "daily",
+    "RLOCK_CLEANUP_KEEP": "example-postgres-1"
+  },
+  "example-app": {
+    "PLAYWRIGHT_WORKERS": "1",
+    "PATH": "/home/rlock/.local/share/rlock/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "RLOCK_NPM_PROJECT": "example-app",
+    "RLOCK_MONOCART_PROJECT": "example-app"
+  },
+  "example-app:second": {
+    "DEV_STACK": "example-second",
+    "DB_PORT": "5434"
+  }
+}

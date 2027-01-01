@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>What rlock jobs cost</title>
+<style>
+:root{color-scheme:light dark;--page:#f9f9f9;--surface:#fff;--ink:#191919;--soft:#666;--grid:#e7e7e7;--line:#c2c2c2;--tests:#257de0;--browser:#f47230;--checks:#00b894;--other:#9a9a9a}
+@media (prefers-color-scheme:dark){:root{--page:#0b0b0b;--surface:#191919;--ink:#efefef;--soft:#9c9c9c;--grid:#303030;--line:#474747;--tests:#338ced;--browser:#e76624;--checks:#00a888;--other:#7d7d7d}}
+*{box-sizing:border-box}
+body{margin:0;padding:28px 32px 48px;background:var(--page);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:22px;margin:0 0 4px}
+p{margin:0;color:var(--soft);max-width:105ch}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0 14px}
+button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--grid);border-radius:8px;padding:5px 11px;cursor:pointer}
+button:hover{border-color:var(--line)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--tests);outline-offset:2px}
+.kind i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
+.tests{background:var(--tests)}.browser{background:var(--browser)}.checks{background:var(--checks)}.other{background:var(--other)}
+.kind[aria-pressed=false]{color:var(--soft);text-decoration:line-through}
+.kind[aria-pressed=false] i{opacity:.25}
+.bar label{margin-left:auto;color:var(--soft);display:flex;gap:6px;align-items:center}
+main{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+.card{grid-column:span 2;background:var(--surface);border:1px solid var(--grid);border-radius:12px;overflow:hidden}
+.card:nth-child(n+4){grid-column:span 3}
+.card.big{grid-column:1/-1;order:-1}
+.card header{display:flex;align-items:baseline;gap:10px;padding:12px 14px 0}
+.card h2{font-size:16px;margin:0}
+.card span{color:var(--soft)}
+.grow{margin-left:auto;padding:2px 9px;font-size:12px}
+.plot{height:430px}
+.big .plot{height:min(78vh,820px)}
+table{border-collapse:collapse;width:100%;margin-top:10px;background:var(--surface)}
+h3{font-size:16px;margin:30px 0 0}
+th,td{padding:6px 12px;border-bottom:1px solid var(--grid);text-align:right;font-variant-numeric:tabular-nums}
+th{color:var(--soft);font-weight:500}
+th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
+@media (max-width:1050px){.card,.card:nth-child(n+4){grid-column:1/-1}}
+</style>
+<h1>What rlock jobs cost</h1>
+<p>Each dot is one job, {{.Span}}. Run time grows to the right, cores to the left and memory upwards, on the same axes in every plot. Drag to rotate, scroll to zoom, and point at a dot for its command. Not shown: jobs without measurements, such as jobs on EC2, and jobs under 0.1 s or 10 MB.</p>
+<div class="bar"><button class="kind" aria-pressed="true" data-kind="0" title="Go tests, Vitest, mutation tests"><i class="tests"></i>Tests</button><button class="kind" aria-pressed="true" data-kind="1" title="Playwright, Vitest in a browser, tests against a running stack"><i class="browser"></i>Browser tests</button><button class="kind" aria-pressed="true" data-kind="2" title="Lint, types, formatting, code generation, builds"><i class="checks"></i>Checks and builds</button><button class="kind" aria-pressed="true" data-kind="3" title="Scripts, databases, tools"><i class="other"></i>Everything else</button><label><input type="checkbox" id="together" checked>Rotate together</label><button id="reset">Reset view</button></div>
+<main>{{range .Projects}}<section class="card"><header><h2>{{.Name}}</h2><span>{{count (len .Points)}} of {{count .Jobs}} jobs</span><button class="grow" aria-expanded="false">Enlarge</button></header><div class="plot" role="img" aria-label="3D scatter of {{.Name}}: run time, cores used and peak memory. The table below has the numbers."></div></section>{{end}}</main>
+<h3>The same jobs in numbers</h3>
+<table><thead><tr><th>Project</th><th>Kind of work</th><th>Jobs</th><th>Median run time</th><th>Median cores</th><th>Median memory</th><th>Longest</th><th>Most memory</th></tr></thead><tbody>{{range .Rows}}<tr><td>{{.Project}}</td><td>{{.Kind}}</td><td>{{count .Jobs}}</td>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table>
+<script>{{.Plotly}}</script>
+<script>
+const points = {{.Points}};
+const plots = [...document.querySelectorAll(".plot")];
+const kinds = ["tests", "browser", "checks", "other"];
+const together = document.getElementById("together");
+const start = { eye: { x: -1.42, y: -1.56, z: 0.7 }, center: { x: 0, y: 0, z: -0.17 }, up: { x: 0, y: 0, z: 1 } };
+const every = points.flat();
+const ends = (key) => every.reduce(([low, high], p) => [Math.min(low, p[key]), Math.max(high, p[key])], [Infinity, -Infinity]);
+const logs = (key) => ends(key).map((v, i) => Math.log10(v) + (i ? 0.05 : -0.05));
+const axis = (text, more) => ({ title: { text, font: { size: 12 } }, tickfont: { size: 11 }, showspikes: false, showbackground: false, zeroline: false, ...more });
+const traces = (list) => kinds.map((name, kind) => {
+  const some = list.filter((p) => p.kind === kind);
+  return {
+    type: "scatter3d", mode: "markers", hoverinfo: "text",
+    x: some.map((p) => p.seconds), y: some.map((p) => p.cores), z: some.map((p) => p.mb), hovertext: some.map((p) => p.label),
+    marker: { size: 2.6, opacity: name === "other" ? 0.3 : 0.6, line: { width: 0 }, color: colour(name) },
+  };
+});
+const layout = () => ({
+  margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false, paper_bgcolor: "rgba(0,0,0,0)",
+  font: { family: "system-ui, -apple-system, 'Segoe UI', sans-serif" }, hoverlabel: { align: "left" },
+  scene: {
+    aspectmode: "cube", dragmode: "turntable", camera: structuredClone(start),
+    xaxis: axis("Run time", { type: "log", range: logs("seconds"), tickvals: [0.1, 1, 10, 60, 600, 3600], ticktext: ["0.1 s", "1 s", "10 s", "1 min", "10 min", "1 h"] }),
+    yaxis: axis("Cores used", { range: [0, ends("cores")[1] * 1.03], dtick: 2 }),
+    zaxis: axis("Peak memory", { type: "log", range: logs("mb"), tickvals: [10, 100, 1024, 10240], ticktext: ["10 MB", "100 MB", "1 GB", "10 GB"] }),
+  },
+});
+const colour = (name) => getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
+function dress(layout) {
+  layout.font.color = colour("soft");
+  layout.hoverlabel = { ...layout.hoverlabel, bgcolor: colour("surface"), bordercolor: colour("line"), font: { size: 12, color: colour("ink") } };
+  for (const name of ["xaxis", "yaxis", "zaxis"]) Object.assign(layout.scene[name], { gridcolor: colour("grid"), linecolor: colour("line"), color: colour("soft") });
+  return layout;
+}
+const look = (camera, except) => Promise.all(plots.filter((p) => p !== except).map((p) => Plotly.relayout(p, { "scene.camera": structuredClone(camera) })));
+let following = false;
+async function follow(plot, change) {
+  const camera = change["scene.camera"];
+  if (!camera || following || !together.checked) return;
+  following = true;
+  await look(camera, plot);
+  following = false;
+}
+const ready = Promise.all(plots.map(async (plot, i) => {
+  await Plotly.newPlot(plot, traces(points[i]), dress(layout()), { responsive: true, displaylogo: false, displayModeBar: false });
+  plot.on("plotly_relayouting", (change) => follow(plot, change));
+  plot.on("plotly_relayout", (change) => follow(plot, change));
+}));
+ready.then(() => { document.body.dataset.ready = "yes"; });
+matchMedia("(prefers-color-scheme:dark)").addEventListener("change", () => plots.forEach((plot) => {
+  dress(plot.layout);
+  plot.data.forEach((trace, k) => { trace.marker.color = colour(kinds[k]); });
+  Plotly.redraw(plot);
+}));
+document.querySelectorAll(".kind").forEach((button) => button.addEventListener("click", () => {
+  const on = button.getAttribute("aria-pressed") !== "true";
+  button.setAttribute("aria-pressed", on);
+  plots.forEach((plot) => Plotly.restyle(plot, { visible: on }, [Number(button.dataset.kind)]));
+}));
+document.querySelectorAll(".grow").forEach((button) => button.addEventListener("click", () => {
+  const card = button.closest(".card"), big = !card.classList.contains("big");
+  document.querySelectorAll(".card.big").forEach((other) => { other.classList.remove("big"); const b = other.querySelector(".grow"); b.textContent = "Enlarge"; b.setAttribute("aria-expanded", false); });
+  card.classList.toggle("big", big);
+  button.textContent = big ? "Shrink" : "Enlarge";
+  button.setAttribute("aria-expanded", big);
+  plots.forEach((plot) => Plotly.Plots.resize(plot));
+  if (big) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}));
+document.getElementById("reset").addEventListener("click", async () => { following = true; await look(start); following = false; });
+</script>
+</html>

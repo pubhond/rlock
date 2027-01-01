@@ -1,0 +1,21 @@
+# Shares the Go caches between containers of a disposable compose stack. Name your
+# services below, and list both volume names in local/volumes.
+x-go-cache: &go-cache
+  environment:
+    GOMODCACHE: /rlock/go-mod
+    GOCACHE: /root/.cache/go-build
+  volumes:
+    - rlock_go_mod:/rlock/go-mod
+    - rlock_go_build:/root/.cache/go-build
+
+services:
+  api: *go-cache
+  migrate: *go-cache
+
+volumes:
+  rlock_go_mod:
+    external: true
+    name: rlock-go-mod
+  rlock_go_build:
+    external: true
+    name: rlock-go-build

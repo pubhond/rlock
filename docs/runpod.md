@@ -1,0 +1,65 @@
+# 🚀 RunPod batches
+
+`rlock run -target runpod` runs a batch on a [RunPod](https://www.runpod.io) pod that rlock rents and starts when there is work. A pod costs money while it runs. It uses the same queue as [EC2 batches](../provisioning/ec2/jobs.md), so parts, `-inputs`, `-cores`, `-memory-mb` and collecting work the same way.
+
+This has been tested against a fake RunPod API, not yet against RunPod itself. Watch the console on your first runs.
+
+## Set it up
+
+1. Create a RunPod API key that can manage pods, and save it in a file that only you can read.
+2. Put `runpod.json` next to the global rlock config, `~/.config/rlock/runpod.json`:
+
+```json
+{
+  "api_key_file": "~/.config/rlock/runpod-key",
+  "image": "runpod/pytorch:REPLACE-WITH-A-TAG",
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "projects": ["/absolute/path/to/checkout"],
+  "max_hourly_usd": 1.0
+}
+```
+
+```sh
+rlock run -target runpod -detach -- python train.py     # prints a batch ID
+rlock job status|logs|collect|cancel <batch_id>
+rlock job edit <batch_id> -wait 48h                     # while it still waits
+rlock runpod status|list|start|stop
+rlock runpod delete -force                              # deletes the pod and its disk
+```
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `image` | Container image. It has to run sshd from `PUBLIC_KEY`, as RunPod's official images do | required |
+| `gpu`, `gpu_count` | GPU type ID and how many | `gpu_count` 1 |
+| `cpu`, `vcpus` | CPU flavor, instead of `gpu`. Needs `network_volume_id` | `vcpus` 4 |
+| `projects` | Full paths of the checkouts that may be sent | required |
+| `volume_gb`, `network_volume_id` | What is kept in `/workspace`: queue, results and caches | 50 GB volume disk |
+| `disk_gb` | Container disk, which a stop empties | 40 |
+| `jobs` | Parts that may run at once. They share the GPUs | 1 |
+| `idle_minutes` | The pod stops itself after this long without work | 10 |
+| `max_hours` | RunPod stops the pod this long after the last submission, whatever happens | 24 |
+| `max_hourly_usd` | No new work goes to a pod that costs more per hour. A new one is deleted again | no limit |
+| `cloud`, `data_centers` | `SECURE` or `COMMUNITY`, and where | `SECURE` |
+| `api_key_file` | File with the key. Without it, `RUNPOD_API_KEY` | |
+
+## What it costs, and what stops it
+
+- **Running time.** The pod stops itself when idle. As a backstop it is created with a stop time, which every submission and `rlock runpod start` moves to `max_hours` from then. A part that is still running when the pod stops ends with exit 125: its log and files are kept, and it is not run again. Parts that had not started run when the pod is next started.
+- **Disk.** A stopped pod is still billed for its volume disk. `rlock runpod delete -force` ends that too. A network volume is billed until you delete it in RunPod.
+- **A new pod that never becomes usable**, say because its image has no sshd, is deleted again.
+- **Turned off** with `"allow": false` for `runpod` in the global config, nothing new is sent and `rlock runpod start` is refused. What was already sent can still be collected or cancelled, which starts the pod.
+- **A stopped pod can lose its GPU** to someone else, so that starting it fails. Your results are on its disk. Start it later, or delete it and submit again. With a network volume, the results outlast the pod: `rlock runpod start` rents a new one that sees them.
+- `status`, `list` and `logs` never rent or start a pod. `collect`, `cancel` and `edit` start a stopped one, and never rent a new one. Starting it also lets other batches that wait there run.
+
+## Good to know
+
+- A changed `image`, `gpu` or disk size takes effect on a new pod. Collect your results, then run `rlock runpod delete -force`.
+- Machines that share a network volume each have a pod and a queue of their own, and share the caches.
+- Files are copied over SSH to the pod's public address. A pod gets a new host key at each start, and rlock trusts the first one it sees.
+- The pod has no database or Docker services, unlike an EC2 worker.
+- Jobs get the image's environment, without the pod's API key.
+- In a RunPod team account, add `~/.config/rlock/runpod/key.pub` to the account's SSH keys, as team pods ignore `PUBLIC_KEY`.
+
+---
+
+[🏠 rlock](../README.md) · [🧩 Optional parts](optional-parts.md) · [📦 Jobs](jobs.md)

@@ -1,0 +1,417 @@
+package download
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+const (
+	recordName = ".rlock-downloads.txt"
+	folderLock = ".rlock-downloads.lock"
+	chunk      = 32 << 10
+	diskSpare  = 5 << 30
+)
+
+// Fetcher downloads into Dir. Every connection shares Rate, in bytes per second.
+type Fetcher struct {
+	Dir      string
+	Rate     int64
+	Parallel int
+	Client   *http.Client
+	Patience int           // attempts in a row without a single new byte
+	Pause    time.Duration // before the second attempt, doubling up to a minute
+	Stall    time.Duration // give up on a connection that sends nothing for this long
+	limit    limiter
+	received atomic.Int64
+	record   sync.Mutex
+	noted    map[string]bool
+}
+
+// Result says how one file ended. Error is empty when it is complete.
+type Result struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+	Had    bool   `json:"had,omitempty"`
+	Note   string `json:"note,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+type permanent struct{ error }
+
+func New(dir string, rate int64, parallel int) *Fetcher {
+	client := &http.Client{Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: parallel, TLSHandshakeTimeout: 30 * time.Second, ResponseHeaderTimeout: time.Minute, ForceAttemptHTTP2: true,
+	}}
+	return &Fetcher{Dir: dir, Rate: rate, Parallel: parallel, Client: client, Patience: 40, Pause: 2 * time.Second, Stall: time.Minute}
+}
+
+// Received is the number of bytes that came in so far.
+func (f *Fetcher) Received() int64 { return f.received.Load() }
+
+// Run fetches the items and reports each one that ends. An item cut short by
+// ctx is not reported: what arrived stays in a .part file and Run resumes it.
+func (f *Fetcher) Run(ctx context.Context, items []Item, report func(Result)) error {
+	if err := os.MkdirAll(f.Dir, 0o755); err != nil {
+		return err
+	}
+	unlock, err := f.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	f.limit.rate = f.Rate
+	f.noted = map[string]bool{}
+	for _, r := range Records(f.Dir) {
+		f.noted[r.Name+r.SHA256] = true
+	}
+	work := make(chan Item)
+	var wg sync.WaitGroup
+	var one sync.Mutex
+	for range max(1, f.Parallel) {
+		wg.Go(func() {
+			for it := range work {
+				r, err := f.fetch(ctx, it)
+				if err != nil {
+					if ctx.Err() != nil {
+						continue
+					}
+					r = Result{Name: it.Name, Error: err.Error()}
+				}
+				one.Lock()
+				report(r)
+				one.Unlock()
+			}
+		})
+	}
+feed:
+	for _, it := range items {
+		select {
+		case work <- it:
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(work)
+	wg.Wait()
+	return ctx.Err()
+}
+
+// lock keeps a second download out of the folder, such as one left over from a lost connection.
+func (f *Fetcher) lock(ctx context.Context) (func(), error) {
+	file, err := os.OpenFile(filepath.Join(f.Dir, folderLock), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		select {
+		case <-ctx.Done():
+			file.Close()
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return func() { file.Close() }, nil
+}
+
+func (f *Fetcher) fetch(ctx context.Context, it Item) (Result, error) {
+	dst := filepath.Join(f.Dir, it.Name)
+	if info, err := os.Stat(dst); err == nil {
+		return f.existing(dst, info, it)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return Result{}, err
+	}
+	for again := false; ; again = true {
+		if err := f.complete(ctx, it, dst+partSuffix); err != nil {
+			return Result{}, err
+		}
+		sum, size, err := hash(dst + partSuffix)
+		if err != nil {
+			return Result{}, err
+		}
+		if it.SHA256 == "" || it.SHA256 == sum {
+			f.forget(dst)
+			if err := os.Rename(dst+partSuffix, dst); err != nil {
+				return Result{}, err
+			}
+			return Result{Name: it.Name, Size: size, SHA256: sum}, f.note(it, sum, size)
+		}
+		f.forget(dst)
+		os.Remove(dst + partSuffix)
+		if again {
+			return Result{}, fmt.Errorf("the checksum was wrong twice: got %s, expected %s", sum, it.SHA256)
+		}
+	}
+}
+
+func (f *Fetcher) existing(dst string, info os.FileInfo, it Item) (Result, error) {
+	if !info.Mode().IsRegular() {
+		return Result{}, errors.New("something else with this name is in the way")
+	}
+	if it.Size > 0 && it.Size != info.Size() {
+		return Result{}, fmt.Errorf("a file with this name exists with %d bytes instead of %d. It was left alone: move it away first", info.Size(), it.Size)
+	}
+	if it.SHA256 != "" {
+		sum, _, err := hash(dst)
+		if err != nil {
+			return Result{}, err
+		}
+		if sum != it.SHA256 {
+			return Result{}, errors.New("a file with this name exists with another checksum. It was left alone: move it away first")
+		}
+		// A file that was put here by hand counts once its checksum is right.
+		if err := f.note(it, sum, info.Size()); err != nil {
+			return Result{}, err
+		}
+	}
+	return Result{Name: it.Name, Size: info.Size(), SHA256: it.SHA256, Had: true}, nil
+}
+
+// complete tries until the part file holds the whole file.
+func (f *Fetcher) complete(ctx context.Context, it Item, part string) error {
+	pause := f.Pause
+	for misses := 0; ; {
+		before := sizeOf(part)
+		err := f.attempt(ctx, it, part)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		if _, ok := errors.AsType[permanent](err); ok {
+			return err
+		}
+		if sizeOf(part) > before {
+			misses, pause = 0, f.Pause
+		} else if misses++; misses >= f.Patience {
+			return fmt.Errorf("gave up after %d attempts without progress: %w", misses, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+		pause = min(2*pause, time.Minute)
+	}
+}
+
+// version identifies the copy on the server, so that parts of two versions are never joined.
+type version struct {
+	URL  string `json:"url"`
+	Tag  string `json:"tag,omitempty"`
+	Size int64  `json:"size,omitempty"`
+}
+
+var contentRange = regexp.MustCompile(`^bytes (\d+)-\d+/(\d+)$`)
+
+func (f *Fetcher) attempt(ctx context.Context, it Item, part string) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	have, was := sizeOf(part), version{}
+	if data, err := os.ReadFile(part + ".json"); err == nil {
+		json.Unmarshal(data, &was)
+	}
+	if was.URL != it.URL || was.Tag == "" {
+		have = 0
+	}
+	if have > 0 && have == was.Size {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, it.URL, nil)
+	if err != nil {
+		return permanent{errors.New("this address does not work")}
+	}
+	req.Header.Set("User-Agent", "rlock")
+	req.Header.Set("Accept-Encoding", "identity")
+	if have > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+		req.Header.Set("If-Range", was.Tag)
+	}
+	resp, err := f.Client.Do(req)
+	if err != nil {
+		return withoutAddress(err)
+	}
+	defer resp.Body.Close()
+	now := version{URL: it.URL, Tag: tagOf(resp), Size: max(resp.ContentLength, 0)}
+	switch code := resp.StatusCode; {
+	case code == http.StatusPartialContent && have > 0:
+		m := contentRange.FindStringSubmatch(resp.Header.Get("Content-Range"))
+		if m == nil || m[1] != strconv.FormatInt(have, 10) {
+			os.Remove(part)
+			return errors.New("the server sent another part than asked for")
+		}
+		now.Size, _ = strconv.ParseInt(m[2], 10, 64)
+	case code == http.StatusOK:
+		have = 0
+	case code == http.StatusRequestedRangeNotSatisfiable:
+		os.Remove(part)
+		return errors.New("the server refused to resume")
+	case code == http.StatusTooManyRequests || code == http.StatusRequestTimeout || code >= 500:
+		return fmt.Errorf("the server answered %s", resp.Status)
+	default:
+		return permanent{fmt.Errorf("the server answered %s", resp.Status)}
+	}
+	if err := plausible(it, now.Size, resp.Header.Get("Content-Type")); err != nil {
+		return permanent{err}
+	}
+	if free, err := freeSpace(filepath.Dir(part)); err == nil && now.Size-have > free-diskSpare {
+		return permanent{fmt.Errorf("not enough disk space: %s to go and %s free, of which %s must stay free", Bytes(now.Size-have), Bytes(free), Bytes(diskSpare))}
+	}
+	data, err := json.Marshal(now)
+	if err != nil {
+		return err
+	}
+	mode := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if have == 0 {
+		mode |= os.O_TRUNC
+	}
+	out, err := os.OpenFile(part, mode, 0o644)
+	if err != nil {
+		return permanent{err}
+	}
+	defer out.Close()
+	if err := os.WriteFile(part+".json", data, 0o600); err != nil {
+		return permanent{err}
+	}
+	if err := f.copy(ctx, stop, out, resp.Body); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if got := sizeOf(part); now.Size > 0 && got != now.Size {
+		return fmt.Errorf("got %d of %d bytes", got, now.Size)
+	} else if it.Size > 0 && got != it.Size {
+		return permanent{fmt.Errorf("got %d bytes, expected %d", got, it.Size)}
+	} else if got == 0 {
+		return permanent{errors.New("the server sent an empty file")}
+	}
+	return nil
+}
+
+func (f *Fetcher) copy(ctx context.Context, stop func(), out io.Writer, in io.Reader) error {
+	stalled := time.AfterFunc(f.Stall, stop)
+	defer stalled.Stop()
+	buf := make([]byte, chunk)
+	for {
+		stalled.Reset(f.Stall)
+		n, err := in.Read(buf)
+		stalled.Stop()
+		if n > 0 {
+			f.received.Add(int64(n))
+			if _, err := out.Write(buf[:n]); err != nil {
+				return permanent{err}
+			}
+			if err := f.limit.wait(ctx, n); err != nil {
+				return err
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return withoutAddress(err)
+		}
+	}
+}
+
+// plausible catches answers that are no error and still not the file, such as a login page.
+func plausible(it Item, size int64, kind string) error {
+	if it.Size > 0 && size > 0 && size != it.Size {
+		return fmt.Errorf("the server has %d bytes, expected %d", size, it.Size)
+	}
+	page, _, _ := mime.ParseMediaType(kind)
+	wanted := slices.Contains([]string{".html", ".htm", ".xhtml"}, strings.ToLower(path.Ext(it.Name)))
+	if page == "text/html" && !wanted && it.SHA256 == "" {
+		return errors.New("the server sent a web page instead of the file. It may want a login, or the address is that of a page about the file")
+	}
+	return nil
+}
+
+// tagOf is empty when the server gives nothing that proves a later answer is the same file.
+func tagOf(resp *http.Response) string {
+	if tag := resp.Header.Get("ETag"); tag != "" && !strings.HasPrefix(tag, "W/") {
+		return tag
+	}
+	return resp.Header.Get("Last-Modified")
+}
+
+// note adds a finished file to the list in the folder: checksum, size, name and address.
+func (f *Fetcher) note(it Item, sum string, size int64) error {
+	f.record.Lock()
+	defer f.record.Unlock()
+	if f.noted[it.Name+sum] {
+		return nil
+	}
+	f.noted[it.Name+sum] = true
+	out, err := os.OpenFile(filepath.Join(f.Dir, recordName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s  %d  %s  %s\n", sum, size, it.Name, shown(it.URL))
+	return errors.Join(err, out.Close())
+}
+
+func (f *Fetcher) forget(dst string) { os.Remove(dst + partSuffix + ".json") }
+
+func hash(name string) (string, int64, error) {
+	in, err := os.Open(name)
+	if err != nil {
+		return "", 0, err
+	}
+	defer in.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, in)
+	return hex.EncodeToString(h.Sum(nil)), n, err
+}
+
+func sizeOf(name string) int64 {
+	info, err := os.Stat(name)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func freeSpace(dir string) (int64, error) {
+	var disk syscall.Statfs_t
+	err := syscall.Statfs(dir, &disk)
+	return int64(disk.Bavail) * int64(disk.Bsize), err
+}
+
+// withoutAddress drops the address from an error of net/http, because its query may hold a key.
+func withoutAddress(err error) error {
+	var wrapped interface{ Unwrap() error }
+	if errors.As(err, &wrapped) && strings.Contains(err.Error(), "://") {
+		return wrapped.Unwrap()
+	}
+	return err
+}
+
+// Bytes writes a size the way people read it.
+func Bytes(n int64) string {
+	switch {
+	case n >= 1e9:
+		return fmt.Sprintf("%.1f GB", float64(n)/1e9)
+	case n >= 1e6:
+		return fmt.Sprintf("%.0f MB", float64(n)/1e6)
+	}
+	return fmt.Sprintf("%.0f KB", float64(n)/1e3)
+}

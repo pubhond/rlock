@@ -1,0 +1,66 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// CacheFolder finds the folder that a job of the project sees as /cache/<to>.
+// The first part of to is the name of a cache in worker.json.
+func CacheFolder(home, project, to string) (string, error) {
+	to = filepath.Clean(to)
+	name, rest, _ := strings.Cut(filepath.ToSlash(to), "/")
+	if !filepath.IsLocal(to) || !validName.MatchString(name) {
+		return "", fmt.Errorf("%q is not a folder in a cache, such as data/my-set", to)
+	}
+	settings, err := workerSettings(home, project)
+	if err != nil {
+		return "", err
+	}
+	from := settings[cacheSetting+name]
+	if from == "" {
+		return "", fmt.Errorf("this machine has no cache %q for %s, only: %s", name, project, strings.Join(named(settings, cacheSetting), ", "))
+	}
+	if in, ok := strings.CutPrefix(from, "~/"); ok {
+		from = filepath.Join(home, in)
+	}
+	if _, err := os.Stat(from); err != nil {
+		return "", fmt.Errorf("cache %s: %w", name, err)
+	}
+	return filepath.Join(from, filepath.FromSlash(rest)), nil
+}
+
+// Downloader is the machine named in remote.json, used to download there.
+type Downloader struct{ plan Plan }
+
+func NewDownloader(path string) (Downloader, error) {
+	cfg, err := readConfig(path)
+	if errors.Is(err, os.ErrNotExist) || err == nil && cfg.Host == "" {
+		return Downloader{}, errors.New("-pc needs a remote.json with a \"host\"")
+	}
+	return Downloader{Plan{Host: cfg.Host, UserBinary: cfg.UserBinary}}, err
+}
+
+func (d Downloader) Host() string { return d.plan.Host }
+
+// Command runs the receiving side. All it needs to know goes through stdin, never through a shell.
+func (d Downloader) Command(ctx context.Context) *exec.Cmd {
+	args := append(strings.Fields(sshOptions), d.plan.Host, d.plan.binary(), "download", "-serve")
+	return exec.CommandContext(ctx, "ssh", args...)
+}
+
+// Await waits until the machine answers again.
+func (d Downloader) Await(ctx context.Context) bool {
+	return Reconnect{Every: reconnectEvery, Patience: 12 * reconnectPatience}.Await(ctx, d.plan.Reachable)
+}
+
+// ConnectionLost tells a broken connection from an answer of the other side.
+func ConnectionLost(err error) bool {
+	failed, ok := errors.AsType[*exec.ExitError](err)
+	return ok && failed.ExitCode() == sshFailed
+}

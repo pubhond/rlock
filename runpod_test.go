@@ -1,0 +1,319 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeRunPod answers the part of the RunPod API that rlock uses, for one pod.
+type fakeRunPod struct {
+	mu      sync.Mutex
+	status  string
+	created []map[string]any
+	calls   []string
+	cost    float64
+	name    any
+}
+
+func (f *fakeRunPod) pod() map[string]any {
+	return map[string]any{
+		"id": "pod1", "name": f.name, "status": f.status, "cost": f.cost, "startedAt": "2026-01-01T00:00:00Z",
+		"ssh": map[string]any{"direct": map[string]any{"host": "192.0.2.1", "port": 22022, "username": "root"}},
+		"gpu": map[string]any{"vcpuCount": 8, "memory": 64},
+	}
+}
+
+func (f *fakeRunPod) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer test-key" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	var body map[string]any
+	json.NewDecoder(r.Body).Decode(&body)
+	call := r.Method + " " + r.URL.Path
+	if action, ok := body["action"]; ok {
+		call += " " + action.(string)
+	}
+	if r.Method != http.MethodGet {
+		f.calls = append(f.calls, call)
+	}
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/pods":
+		f.created = append(f.created, body)
+		f.name = body["name"]
+		f.status = "RUNNING"
+		w.WriteHeader(http.StatusCreated)
+	case r.Method == http.MethodGet && r.URL.Path == "/pods":
+		pods := []any{}
+		if f.status != "" {
+			pods = append(pods, f.pod())
+		}
+		json.NewEncoder(w).Encode(map[string]any{"pods": pods, "pagination": map[string]any{"hasNextPage": false, "nextCursor": nil}})
+		return
+	case f.status == "":
+		w.WriteHeader(http.StatusNotFound)
+		return
+	case r.Method == http.MethodDelete:
+		f.status = ""
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case body["action"] == "stop":
+		f.status = "EXITED"
+	case body["action"] == "start":
+		f.status = "RUNNING"
+	}
+	json.NewEncoder(w).Encode(f.pod())
+}
+
+func (f *fakeRunPod) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+// The whole way of a batch to a pod and back, with the real worker script, rsync
+// and commands. Only RunPod and the network between are fake.
+func TestRunPodBatch(t *testing.T) {
+	for _, tool := range []string{"python3", "rsync", "ssh-keygen", "flock", "git", "bash"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	bin, home := buildRLock(t), t.TempDir()
+	repo, tools, box := filepath.Join(home, "app"), filepath.Join(home, "tools"), t.TempDir()
+	for _, dir := range []string{repo, tools, filepath.Join(box, "root"), filepath.Join(box, "usr/local/bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	// Runs what would run on the pod here, with its folders inside box.
+	moved := fmt.Sprintf("sed -u -e 's|/usr/local/|%[1]s/usr/local/|g' -e 's|/workspace|%[1]s/workspace|g' -e 's|/tmp/rlock-work|%[1]s/work|g'", box)
+	ssh := fmt.Sprintf(`#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -F|-i|-p) shift 2 ;;
+    -l) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift
+export HOME=%[1]s/root
+cd "$HOME"
+command=$(printf '%%s' "$*" | %[2]s)
+case "$*" in
+  'bash -s'|'python3 '*-*) %[2]s | sh -c "$command" ;;
+  *) exec sh -c "$command" ;;
+esac
+`, box, moved)
+	if err := os.WriteFile(filepath.Join(tools, "ssh"), []byte(ssh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// Only the worker that this test started has this path.
+		exec.Command("pkill", "-f", box+"/usr/local/lib/rlock/worker.py").Run()
+	})
+
+	api := &fakeRunPod{cost: 0.5}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	writeConfig(t, home, "config.json", `{"targets":{"runpod":{"use_for":"training that needs a large GPU"}}}`)
+	settings, err := json.Marshal(map[string]any{"image": "image", "gpu": "GPU", "projects": []string{repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, home, "runpod.json", string(settings))
+
+	env := []string{"HOME=" + home, "PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH"), "RUNPOD_API_KEY=test-key", "RLOCK_RUNPOD_API=" + server.URL}
+	run := func(args ...string) (string, string, int) {
+		cmd := exec.Command(bin, args...)
+		var out, errs strings.Builder
+		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = repo, env, &out, &errs
+		_ = cmd.Run()
+		return out.String(), errs.String(), cmd.ProcessState.ExitCode()
+	}
+	must := func(args ...string) (string, string) {
+		t.Helper()
+		out, errs, code := run(args...)
+		if code != 0 {
+			t.Fatalf("rlock %v = %d\n%s\n%s", args, code, out, errs)
+		}
+		return out, errs
+	}
+	status := func(id string) (s struct {
+		Status  string            `json:"status"`
+		Limit   float64           `json:"wait_limit_sec"`
+		Parts   map[string]string `json:"parts"`
+		Blocked string            `json:"blocked_reason"`
+	}) {
+		t.Helper()
+		out, _ := must("job", "status", id, "-json")
+		if err := json.Unmarshal([]byte(out), &s); err != nil {
+			t.Fatal(err, out)
+		}
+		return s
+	}
+	await := func(id, want string) {
+		t.Helper()
+		for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			got := status(id)
+			if got.Status == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("batch %s is %+v, not %s", id, got, want)
+			}
+		}
+	}
+	send := func(command string, flags ...string) string {
+		t.Helper()
+		args := append(append([]string{"run", "-target", "runpod", "-detach"}, flags...), "--", "sh", "-c", command)
+		out, errs := must(args...)
+		if !strings.Contains(errs, "training that needs a large GPU") {
+			t.Errorf("the rule of the target is not said: %q", errs)
+		}
+		return strings.TrimSpace(out)
+	}
+
+	first := send(`echo "hi $RLOCK_PART"; echo made > "$RLOCK_OUTPUT/file"`, "-parts", "a,b")
+	await(first, "succeeded")
+	if len(api.created) != 1 || api.created[0]["stopAt"] == nil || api.created[0]["env"].(map[string]any)["PUBLIC_KEY"] == "" {
+		t.Errorf("created %v", api.created)
+	}
+	if calls := strings.Join(api.seen(), ", "); calls != "POST /pods, PATCH /pods/pod1" {
+		t.Errorf("calls %q", calls)
+	}
+	if out, _ := must("job", "logs", first); !strings.Contains(out, "hi a") || !strings.Contains(out, "hi b") {
+		t.Errorf("logs %q", out)
+	}
+	must("job", "collect", first)
+	for _, part := range []string{"a", "b"} {
+		if _, err := os.Stat(filepath.Join(repo, ".rlock-artifacts", first, part, "files", "file")); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// A pod whose ID was lost is found again by its name, not rented a second time.
+	if err := os.Remove(filepath.Join(home, ".config/rlock/runpod/pod.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// One part runs at a time, so the second batch waits and can be changed.
+	long := send("sleep 120")
+	await(long, "running")
+	waiting := send("echo later")
+	if got := status(waiting); got.Status != "queued" || got.Limit != 86400 {
+		t.Errorf("waiting batch %+v", got)
+	}
+	must("job", "edit", waiting, "-wait", "48h")
+	if got := status(waiting); got.Limit != 48*3600 {
+		t.Errorf("after the edit %+v", got)
+	}
+	if _, errs, code := run("job", "edit", waiting, "-wait", "100h"); code == 0 {
+		t.Errorf("a wait of 100h was accepted: %q", errs)
+	}
+	if _, errs, code := run("runpod", "stop"); code == 0 || !strings.Contains(errs, "unfinished") {
+		t.Errorf("stop with work left = %d %q", code, errs)
+	}
+	if out, _ := must("job", "cancel", long); !strings.Contains(out, "cancelled") {
+		t.Errorf("cancel %q", out)
+	}
+	await(long, "cancelled")
+	await(waiting, "succeeded")
+
+	out, _ := must("job", "list", "-json")
+	for _, id := range []string{first, long, waiting} {
+		if !strings.Contains(out, id) {
+			t.Errorf("list lacks %s: %s", id, out)
+		}
+	}
+
+	// The worker records a batch as done a moment after its last part ends.
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {
+		_, errs, code := run("runpod", "stop")
+		if code == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stop = %d %q", code, errs)
+		}
+	}
+	before := len(api.seen())
+	if got := status(waiting); got.Status != "unknown" || !strings.Contains(got.Blocked, "stopped") {
+		t.Errorf("on a stopped pod %+v", got)
+	}
+	if after := api.seen(); len(after) != before {
+		t.Errorf("looking at a batch changed the pod: %v", after[before:])
+	}
+	// A stop ends the worker, and the next start brings up another on the same queue.
+	exec.Command("pkill", "-f", box+"/usr/local/lib/rlock/worker.py").Run()
+	time.Sleep(time.Second)
+	must("runpod", "start")
+	await(waiting, "succeeded")
+	if _, errs, code := run("runpod", "delete"); code == 0 || !strings.Contains(errs, "-force") {
+		t.Errorf("delete without -force = %d %q", code, errs)
+	}
+	must("runpod", "delete", "-force")
+	// A deleted pod cannot hold the batch, so nothing new is rented to look.
+	if _, errs, code := run("job", "cancel", waiting); code == 0 || !strings.Contains(errs, "no longer exists") {
+		t.Errorf("cancel after delete = %d %q", code, errs)
+	}
+	if len(api.created) != 1 {
+		t.Errorf("%d pods were rented", len(api.created))
+	}
+}
+
+// A new pod that may not be used is deleted again, so that nothing of it is paid for.
+func TestRunPodTooCostly(t *testing.T) {
+	for _, tool := range []string{"ssh-keygen", "git", "rsync"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("needs " + tool)
+		}
+	}
+	bin := buildRLock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(home, "app")
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	api := &fakeRunPod{cost: 3}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	settings, err := json.Marshal(map[string]any{"image": "image", "gpu": "GPU", "projects": []string{repo}, "max_hourly_usd": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, home, "runpod.json", string(settings))
+	cmd := exec.Command(bin, "run", "-target", "runpod", "-detach", "--", "true")
+	cmd.Dir, cmd.Env = repo, []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "RUNPOD_API_KEY=test-key", "RLOCK_RUNPOD_API=" + server.URL}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "max_hourly_usd") || !strings.Contains(string(out), "deleted") {
+		t.Errorf("run = %v %s", err, out)
+	}
+	if calls := strings.Join(api.seen(), ", "); calls != "POST /pods, DELETE /pods/pod1" {
+		t.Errorf("calls %q", calls)
+	}
+	if len(api.created) != 1 || fmt.Sprint(api.created[0]["restarts"]) != "map[policy:NEVER]" {
+		t.Errorf("created %v", api.created)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config/rlock/runpod/pod.json")); err == nil {
+		t.Error("the deleted pod is still recorded")
+	}
+}

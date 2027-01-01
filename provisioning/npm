@@ -1,0 +1,123 @@
+#!/usr/bin/python3
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+NPM = "/usr/local/bin/npm"
+ARGS = sys.argv[1:]
+PROJECT = os.getenv("RLOCK_NPM_PROJECT")
+HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare", "dependencies"}
+FLAGS = {"--no-audit", "--no-fund", "--prefer-offline"}
+
+
+def cache_key():
+    # The name becomes a folder of the cache.
+    if not PROJECT or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", PROJECT):
+        return
+    if ARGS[:1] != ["ci"] or "--no-audit" not in ARGS or set(ARGS[1:]) - FLAGS:
+        return
+    if any(k.lower().startswith("npm_config_") and k.lower() != "npm_config_offline" for k in os.environ):
+        return
+    if any(os.path.lexists(p) for p in ["npm-shrinkwrap.json", ".npmrc", Path.home() / ".npmrc"]):
+        return
+    if not Path("package-lock.json").is_file():
+        return
+    lock = Path("package-lock.json").read_bytes()
+    packages = json.loads(lock)["packages"]
+    root = Path("package.json")
+    manifests = {root: root.read_bytes()}
+    workspaces = json.loads(manifests[root]).get("workspaces", [])
+    if not isinstance(workspaces, list) or set(workspaces) - {"apps/*", "packages/*"}:
+        return
+    for pattern in workspaces:
+        for path in sorted(Path().glob(pattern + "/package.json")):
+            manifests[path] = path.read_bytes()
+    folders = {str(p.parent) for p in manifests if p != root}
+    if folders != {p for p in packages if p and not p.startswith("node_modules/")}:
+        return
+    for info in packages.values():
+        if info.get("link") and info.get("resolved") not in folders:
+            return
+        if info.get("resolved", "").startswith("file:"):
+            return
+        if info.get("hasInstallScript") and info.get("os") != ["darwin"]:
+            return
+    digest = hashlib.sha256(lock)
+    for path, content in manifests.items():
+        if HOOKS.intersection(json.loads(content).get("scripts", {})) or (path.parent / "binding.gyp").exists():
+            return
+        if os.path.lexists(path.parent / "node_modules"):
+            return
+        digest.update(os.fsencode(path) + b"\0" + content + b"\0")
+    env = {k: v for k, v in os.environ.items() if k.lower().startswith("npm_config_") or k in {"NODE_ENV", "NODE_OPTIONS", "CI"}}
+    digest.update(json.dumps(env, sort_keys=True).encode())
+    digest.update(subprocess.check_output(["node", "-p", "process.version + process.platform + process.arch"]))
+    npm_version = json.loads((Path(NPM).resolve().parents[1] / "package.json").read_bytes())["version"]
+    digest.update((npm_version + "\n").encode())
+    return digest.hexdigest()
+
+
+def log(message):
+    print("rlock: npm ci cache", message, file=sys.stderr, flush=True)
+
+
+def restore(archive):
+    with tempfile.TemporaryDirectory(dir=".") as staging:
+        subprocess.run(["tar", "-xzf", archive, "-C", staging], check=True)
+        modules = Path(staging) / "node_modules"
+        if not (modules / ".package-lock.json").is_file():
+            raise ValueError("missing installed lockfile")
+        modules.rename("node_modules")
+
+
+def save(archive):
+    if not Path("node_modules/.package-lock.json").is_file():
+        return
+    with tempfile.TemporaryDirectory(dir=archive.parent) as staging:
+        temp = Path(staging) / "modules.tar.gz"
+        subprocess.run(["tar", "-I", "gzip -1", "-cf", temp, "node_modules"], check=True)
+        temp.replace(archive)
+    entries = sorted(archive.parent.glob("*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in entries[4:]:
+        old.unlink(missing_ok=True)
+
+
+def main():
+    key = cache_key()
+    if not key:
+        os.execv(NPM, [NPM, *ARGS])
+    cache = Path.home() / ".cache/rlock/npm-v1" / PROJECT
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    archive = cache / (key + ".tar.gz")
+    with (cache / (key + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if archive.is_file():
+            try:
+                restore(archive)
+            except (OSError, ValueError, subprocess.CalledProcessError) as err:
+                log(f"restore failed ({err}), reinstalling")
+                archive.unlink(missing_ok=True)
+            else:
+                log("hit " + key[:12])
+                return
+        log("miss " + key[:12])
+        result = subprocess.run([NPM, *ARGS])
+        if result.returncode:
+            sys.exit(result.returncode if result.returncode > 0 else 128 - result.returncode)
+        try:
+            save(archive)
+        except (OSError, subprocess.CalledProcessError) as err:
+            log(f"save failed ({err})")
+
+
+try:
+    main()
+except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as err:
+    log(f"unavailable ({err}), using npm")
+    os.execv(NPM, [NPM, *ARGS])

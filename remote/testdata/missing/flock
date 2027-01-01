@@ -1,0 +1,7 @@
+#!/bin/sh
+while [ "${1#-}" != "$1" ]; do
+  [ "$1" = -E ] && shift
+  shift
+done
+shift
+exec "$@"

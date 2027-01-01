@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+NPX = "/usr/local/bin/npx"
+ARGS = sys.argv[1:]
+METRICS = "artifacts attachments describes errors failed files flaky logs passed projects retries shards skipped steps suites tests".split()
+
+
+def read_points(cache):
+    if not cache.is_file():
+        return []
+    cutoff = (time.time() - 365 * 86400) * 1000
+    points = json.loads(cache.read_bytes())
+    return [p for p in points if p["date"] > cutoff]
+
+
+def seed(cache, report):
+    points = read_points(cache)
+    if not points or report.exists():
+        return
+    latest = points.pop()
+    data = {
+        "date": latest["date"],
+        "duration": latest["duration"],
+        "summary": {k: {"value": latest[k]} for k in METRICS if k in latest},
+        "trends": points,
+    }
+    report.parent.mkdir(parents=True, exist_ok=True)
+    content = json.dumps(data).encode()
+    with report.open("xb") as f:
+        f.write(content)
+    return content
+
+
+def record(cache, report):
+    data = json.loads(report)
+    point = {"date": data["date"], "duration": data["duration"]}
+    for key in METRICS:
+        if key in data["summary"]:
+            point[key] = data["summary"][key]["value"]
+    if not all(type(value) in (int, float) for value in point.values()):
+        raise ValueError("invalid trend data")
+    if not point.get("tests") or not point["date"] or not point["duration"]:
+        return
+    cache.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with cache.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            points = {p["date"]: p for p in read_points(cache)}
+        except (ValueError, KeyError, TypeError):
+            points = {}
+        points[point["date"]] = point
+        with tempfile.TemporaryDirectory(dir=cache.parent) as staging:
+            temp = Path(staging) / cache.name
+            temp.write_text(json.dumps([points[k] for k in sorted(points)[-365:]]))
+            temp.replace(cache)
+
+
+def main():
+    project = os.getenv("RLOCK_MONOCART_PROJECT")
+    browser = os.getenv("UI_E2E_BROWSER", "chromium")
+    if (not project or ARGS[:2] != ["playwright", "test"] or "--list" in ARGS
+            or not all(re.fullmatch(r"[a-zA-Z0-9_-]+", s) for s in (browser, project))
+            or Path.cwd() != Path(os.environ.get("RLOCK_SOURCE", "/")) / "web"):
+        os.execv(NPX, [NPX, *ARGS])
+    cache = Path.home() / ".cache/rlock/monocart" / project / (browser + ".json")
+    report = Path("monocart-report") / browser / "index.json"
+    initial = None
+    try:
+        initial = seed(cache, report)
+    except (OSError, ValueError, TypeError, KeyError) as err:
+        print(f"rlock: could not restore Monocart trends: {err}", file=sys.stderr)
+    result = subprocess.run([NPX, *ARGS])
+    try:
+        if report.is_file():
+            content = report.read_bytes()
+            if initial == content:
+                report.unlink()
+            else:
+                record(cache, content)
+    except (OSError, ValueError, TypeError, KeyError) as err:
+        print(f"rlock: could not update Monocart trends: {err}", file=sys.stderr)
+    return result.returncode if result.returncode >= 0 else 128 - result.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

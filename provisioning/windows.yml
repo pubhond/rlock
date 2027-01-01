@@ -1,0 +1,40 @@
+---
+- name: Assess Windows runner prerequisites
+  hosts: windows
+  gather_facts: false
+  vars:
+    ansible_connection: ssh
+    ansible_shell_type: cmd
+  tasks:
+    - name: Verify that Windows modules work over SSH
+      ansible.windows.win_ping:
+
+    - name: Inspect hardware and Windows virtualization features
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = "Stop"
+          $Ansible.Changed = $false
+          $os = Get-CimInstance Win32_OperatingSystem
+          $pc = Get-CimInstance Win32_ComputerSystem
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          $features = Get-WindowsOptionalFeature -Online | Where-Object {
+            $_.FeatureName -in @('Microsoft-Hyper-V-All', 'VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux')
+          }
+          $Ansible.Result = @{
+            os = $os.Caption
+            build = $os.BuildNumber
+            cpu = $cpu.Name
+            logical_processors = $pc.NumberOfLogicalProcessors
+            memory_gib = [math]::Round($pc.TotalPhysicalMemory / 1GB, 1)
+            hypervisor = $pc.HypervisorPresent
+            virtualization = $cpu.VirtualizationFirmwareEnabled
+            features = @($features | ForEach-Object { "$($_.FeatureName) $($_.State)" })
+            disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+              @{ drive = $_.DeviceID; free_gib = [math]::Round($_.FreeSpace / 1GB, 1) }
+            })
+          }
+      register: inspection
+
+    - name: Show runner capabilities
+      ansible.builtin.debug:
+        var: inspection.result

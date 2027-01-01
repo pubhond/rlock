@@ -1,0 +1,6 @@
+#!/bin/bash
+# Stand-in for nice: holds a job back between its start and its pid file.
+set -eu
+while [[ -e "$FIXTURE/hold" ]]; do sleep 0.02; done
+shift 2
+exec "$@"

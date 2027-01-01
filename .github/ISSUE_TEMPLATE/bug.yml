@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as the help or the guides say
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Before you post commands, logs, the output of `rlock history` or `rlock status`, or a screenshot, replace the names of projects, branches, machines and people, folder paths, addresses and keys.
+
+        Is it a security problem? Do not use this form. Use **Report a vulnerability** in the **Security and quality** tab instead.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: The command, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repeat
+    attributes:
+      label: How can we see it ourselves?
+      description: The smallest set of steps that shows it. An invented project is best.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: 'The commit that this prints: go version -m "$(command -v rlock)" | grep vcs.revision'
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Such as macOS 26 on Apple silicon, or Ubuntu 24.04. Name the parts that are involved, such as a PC, EC2, RunPod or containers.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or settings
+      description: What rlock printed, or the settings that matter, without private data.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I looked through the text and the images. They contain no private names, paths, addresses or keys.
+          required: true

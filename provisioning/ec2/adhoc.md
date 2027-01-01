@@ -1,0 +1,87 @@
+# ⚡ EC2 worker for a few hours
+
+```sh
+rlock ec2 up             # -hours 6 is the longest life unless you say otherwise
+rlock run -target ec2 -cores 4 -memory-mb 4096 -- go test ./...
+rlock ec2 down           # or leave it idle for 10 minutes
+```
+
+`up` takes the zone and type with the best Spot capacity rating, and the cheapest of those that are equal. It installs the tools, runs a test job and then accepts jobs. Starting a worker works on macOS only, because a launchd job removes it again.
+
+## Jobs that wait on this machine move there
+
+While the worker is up, a job of an approved project that waits for the `heavy` lock goes to the worker as soon as there is room for it. You see its output and exit code as usual, and the files that it creates or changes come back. `rlock status` says why a job stays.
+
+| | |
+|---|---|
+| **Goes along** | The checkout, and scripts and other files outside it that the command names, such as in `/tmp`. Paths are translated both ways |
+| **Comes back** | Created and changed files, except those that Git ignores. A file that changed here meanwhile is left alone, and the worker's version is kept with the results. Files that the job deleted stay here |
+| **Stays here** | Jobs that need Git history, Go jobs that need a private module (`go env GOPRIVATE`) that is not vendored, commits, `gh` or a container on this machine, programs that the worker lacks, everything that `remote.json` keeps off the PC, jobs that get something on standard input, jobs behind another one of the same worktree, and jobs with `-alone`, `-must-finish`, `-resource`, `-detach` or `-target here` |
+| **Comes back to the queue** | A job whose worker disappears, that `down` cancels, or that misses a program there. It gets its old place |
+
+- `-target here` keeps a job here. `-target local` only rules out the PC, so such a job can move too. `"targets": {"ec2": {"allow": false}}` in `config.json` stops all moves.
+- The project needs an entry in [`remote.json`](../../docs/configuration.md#remotejson), because that file says what may be uploaded. Without a PC, leave out `host`: `{"projects": {"/absolute/path/to/approved/git/checkout": {"exclude": ["private"]}}}`.
+- `-needs cores=4,mem=3g` gives rlock the size of the job. Without it, rlock uses earlier runs, else 4 cores and 8 GB, or 8 cores and 16 GB for browser tests.
+- Environment variables do not go along, except those in `forward_env` of the project. List a variable in `local_env` to keep jobs here while it is set.
+- A job that needs a service on this machine, such as a database on `localhost`, fails there. Keep it here with `-target here` or a `local` pattern in `remote.json`.
+- Login files and hidden folders in your home folder never go along. A job that names one stays here.
+- The worker runs Linux. A job that fails there says so, with the command that repeats it here.
+
+## What happens afterwards
+
+| When | What |
+|---|---|
+| 10 minutes without a job, or `rlock ec2 down` | This machine collects all results, copies the downloads to a blank disk, saves a snapshot of that disk and deletes the worker, its disks and the security group |
+| 40 minutes without a job | The worker deletes itself, in case this machine was asleep |
+| 30 minutes before the end of `-hours` | No new jobs. The worker goes as soon as it is empty |
+| 15 minutes before the end | Jobs that still run are cancelled and reported as lost, with the command to send them again |
+| You are signed out of AWS | Results are still collected and the worker deletes itself. A notification asks you to sign in, so that the security group can go too |
+
+- `rlock ec2 down` refuses while jobs run or wait there. `-force` cancels them. It also deletes a worker that does not answer or whose results cannot be fetched, and lists the jobs that are lost.
+- The snapshot holds downloads only: npm, Playwright browsers, Go modules, Docker images that were pulled, and the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint and agent-browser). A new worker installs those tools only if the snapshot lacks them or the versions in `tools.sh` changed. The disk it is made of never held project files. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
+- The log of the clean-up is `~/.local/state/rlock/ec2-cleanup.log`.
+
+## Set it up once
+
+Create `~/.config/rlock/ec2-adhoc.json`. `projects` are the absolute roots of approved checkouts, and each covers its linked worktrees and clones with the same `origin`. [Setup](setup.md#1-choose-the-account-and-network) shows how to find the image. The network must be a VPC with default public subnets.
+
+A new AWS account may use 5 vCPUs of Spot instances, and the types below have 32. Ask for more first, in Service Quotas under **All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests**.
+
+```json
+{
+  "profile": "your-profile",
+  "account": "123456789012",
+  "region": "us-east-1",
+  "ami": "ami-REPLACE",
+  "vpc": "vpc-REPLACE",
+  "types": ["c7i.8xlarge", "c7a.8xlarge", "c8a.8xlarge"],
+  "slots": 24,
+  "projects": ["/absolute/path/to/approved/git/checkout"]
+}
+```
+
+The profile needs these EC2 actions. Limit those that change something to your region and, where AWS allows it, to what has the tag `ManagedBy=rlock`. [Setup](setup.md#1-choose-the-account-and-network) has more on the account, the quota for Spot instances and the prices.
+
+| For | Actions |
+|---|---|
+| Looking | `DescribeInstances`, `DescribeSubnets`, `DescribeVolumes`, `DescribeSnapshots`, `DescribeSecurityGroups`, `DescribeSpotInstanceRequests`, `DescribeSpotPriceHistory`, `GetConsoleOutput` |
+| Starting | `RunInstances`, `CreateTags`, `CreateSecurityGroup`, `AuthorizeSecurityGroupIngress` |
+| Removing | `TerminateInstances`, `CancelSpotInstanceRequests`, `DeleteVolume`, `DeleteSecurityGroup`, `RevokeSecurityGroupIngress` |
+
+With `GetSpotPlacementScores` as well, `up` can read the capacity ratings; without it the cheapest offer is used. AWS can still take a worker back at any time, with two minutes notice. Its unfinished jobs are then lost and listed.
+
+The snapshot needs these. Without them the worker still comes and goes, and the caches are downloaded again each time.
+
+| Action | Resource | Condition |
+|---|---|---|
+| `ec2:CreateSnapshot` | `volume/*` | `ec2:ResourceTag/ManagedBy` is `rlock` |
+| `ec2:CreateSnapshot` | `snapshot/*` | `aws:RequestTag/ManagedBy` is `rlock` |
+| `ec2:CreateTags` | `snapshot/*` | the same request tag, and `ec2:CreateAction` is `CreateSnapshot` |
+| `ec2:DeleteSnapshot` | `snapshot/*` | `ec2:ResourceTag/ManagedBy` is `rlock` |
+| `ec2:RunInstances` | `snapshot/*` | `ec2:ResourceTag/ManagedBy` is `rlock` |
+
+`up` refuses while `ec2.json` names a worker or pool that you keep. Everything it makes has the tags `ManagedBy=rlock` and `RlockAdhoc=yes`, and it never deletes anything without the second one.
+
+---
+
+[🏠 rlock](../../README.md) · [▶️ Run a batch](jobs.md) · [☁️ All EC2 guides](README.md)

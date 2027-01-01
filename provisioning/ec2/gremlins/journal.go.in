@@ -1,0 +1,144 @@
+package engine
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/go-gremlins/gremlins/internal/mutator"
+)
+
+type rlockVerdict struct {
+	ID       string
+	Status   mutator.Status
+	Outcome  mutator.Outcome
+	Tests    []string
+	KilledBy []string
+	Retried  bool
+}
+
+type rlockJournal struct {
+	dir      string
+	target   time.Duration
+	start    time.Time
+	chunk    []string
+	restored map[string]bool
+}
+
+func openRlockJournal() *rlockJournal {
+	dir := os.Getenv("RLOCK_GREMLINS_JOURNAL")
+	if dir == "" {
+		return nil
+	}
+	target, err := time.ParseDuration(os.Getenv("RLOCK_GREMLINS_CHUNK"))
+	if err != nil || target <= 0 {
+		target = 7 * time.Minute
+	}
+	return &rlockJournal{dir: dir, target: target, restored: map[string]bool{}}
+}
+
+func (j *rlockJournal) path(m mutator.Mutator) string {
+	return filepath.Join(j.dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(m.ID()))))
+}
+
+func (j *rlockJournal) restore(all []mutator.Mutator) {
+	if j == nil {
+		return
+	}
+	for _, m := range all {
+		if m.Status() != mutator.Runnable || m.ID() == "" {
+			continue
+		}
+		data, err := os.ReadFile(j.path(m))
+		var v rlockVerdict
+		if err != nil || json.Unmarshal(data, &v) != nil || v.ID != m.ID() || (v.Status != mutator.Killed && v.Status != mutator.Lived) {
+			continue
+		}
+		m.SetStatus(v.Status)
+		m.SetTestsRun(v.Tests)
+		m.SetKilledBy(v.KilledBy)
+		m.SetOutcome(v.Outcome)
+		m.SetRetried(v.Retried)
+		j.restored[m.ID()] = true
+	}
+	fmt.Fprintf(os.Stderr, "[rlock] restored %d mutation verdicts\n", len(j.restored))
+}
+
+func rlockSave(path string, value any) {
+	data, err := json.Marshal(value)
+	if err == nil {
+		var file *os.File
+		file, err = os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+		if err == nil {
+			_, err = file.Write(data)
+			if err == nil {
+				err = file.Sync()
+			}
+			if closeErr := file.Close(); err == nil {
+				err = closeErr
+			}
+		}
+	}
+	if err == nil {
+		err = os.Rename(path+".tmp", path)
+	}
+	if err == nil {
+		var dir *os.File
+		dir, err = os.Open(filepath.Dir(path))
+		if err == nil {
+			err = dir.Sync()
+			dir.Close()
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[rlock] checkpoint failed: %v\n", err)
+		os.Exit(125)
+	}
+}
+
+func (j *rlockJournal) record(m mutator.Mutator) {
+	if j == nil || m.ID() == "" || j.restored[m.ID()] || (m.Status() != mutator.Killed && m.Status() != mutator.Lived) {
+		return
+	}
+	rlockSave(j.path(m), rlockVerdict{m.ID(), m.Status(), m.Outcome(), m.TestsRun(), m.KilledBy(), m.Retried()})
+	j.chunk = append(j.chunk, m.ID())
+}
+
+func (j *rlockJournal) closeChunk() {
+	if len(j.chunk) == 0 {
+		return
+	}
+	elapsed := time.Since(j.start)
+	rlockSave(filepath.Join(j.dir, fmt.Sprintf("chunk-%d.json", j.start.UnixNano())), map[string]any{"ids": j.chunk, "seconds": elapsed.Seconds()})
+	fmt.Fprintf(os.Stderr, "[rlock] saved %d mutation verdicts in %s\n", len(j.chunk), elapsed.Round(time.Second))
+	j.chunk = nil
+}
+
+func (j *rlockJournal) run(queue *mutantQueue, workers int, dispatch func(mutator.Mutator) bool, judged <-chan struct{}) {
+	active := 0
+	j.start = time.Now()
+	for {
+		if active >= workers || (active > 0 && time.Since(j.start) >= j.target) {
+			<-judged
+			active--
+			continue
+		}
+		if active == 0 && time.Since(j.start) >= j.target {
+			j.closeChunk()
+			j.start = time.Now()
+		}
+		m, ok := queue.pop()
+		if !ok || !dispatch(m) {
+			break
+		}
+		active++
+	}
+	for active > 0 {
+		<-judged
+		active--
+	}
+	j.closeChunk()
+}

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stand-in nvidia-smi: put this directory first in PATH and FAKE_GPU_DIR at a
+# directory with "gpus" and "apps" (CSV as nvidia-smi prints it) and optionally
+# "fail" (the message to fail with).
+if [ -f "$FAKE_GPU_DIR/fail" ]; then cat "$FAKE_GPU_DIR/fail"; exit 9; fi
+[ "$2" = --format=csv,noheader,nounits ] || { echo "unexpected format: $2"; exit 2; }
+case "$1" in
+--query-gpu=index,uuid,name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw)
+    exec cat "$FAKE_GPU_DIR/gpus" ;;
+--query-compute-apps=gpu_uuid,pid,used_memory)
+    [ ! -f "$FAKE_GPU_DIR/apps" ] || exec cat "$FAKE_GPU_DIR/apps" ;;
+*) echo "unexpected query: $1"; exit 2 ;;
+esac

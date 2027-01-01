@@ -1,0 +1,8 @@
+#!/bin/bash
+# Stands in for ssh in Go tests: the PC is the folder $FIXTURE/pc and its rlock only lists changed files.
+set -eu
+while [[ "$1" != fixture ]]; do shift; done
+shift
+cd "$FIXTURE/pc"
+[[ "$1 $2 $3" = "rlock worker changes" ]]
+exec cat ".cache/rlock/jobs/$4/changes"

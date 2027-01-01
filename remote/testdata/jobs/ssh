@@ -1,0 +1,12 @@
+#!/bin/bash
+# Stand-in for ssh: runs the command in $FIXTURE/pc, through a shell like sshd does.
+set -eu
+while [[ "$1" != fixture ]]; do shift; done
+shift
+echo "$*" >> "$FIXTURE/asked"
+export HOME="$FIXTURE/pc" RLOCK_DIR="$FIXTURE/pc/state"
+cd "$HOME"
+if [[ -e "$FIXTURE/down" ]]; then exit 255; fi
+if [[ "$*" = *" submit "* && -e "$FIXTURE/old" ]]; then echo '[rlock] unknown worker action "submit"' >&2; exit 1; fi
+if [[ "$*" = *" submit "* && -e "$FIXTURE/drop" ]]; then sh -c "$*"; exit 255; fi
+exec bash -c "exec $*"

@@ -1,0 +1,26 @@
+name: Idea
+description: Something that rlock could do better
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Use invented names for projects, machines and folders, and leave out keys and addresses.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should rlock do?
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I looked through the text and the images. They contain no private names, paths, addresses or keys.
+          required: true

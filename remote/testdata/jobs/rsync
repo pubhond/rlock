@@ -1,0 +1,26 @@
+#!/bin/bash
+# Stand-in for rsync: knows only the ways in which rlock calls it.
+set -eu
+list='' words=() safe=''
+while (($#)); do
+    case "$1" in
+        -e) shift ;;
+        --files-from=*) list="${1#*=}" ;;
+        --safe-links) safe=1 ;;
+        -*) ;;
+        *) words+=("$1") ;;
+    esac
+    shift
+done
+from="${words[0]/#fixture:/$FIXTURE/pc/}" to="${words[1]/#fixture:/$FIXTURE/pc/}"
+if [[ -n "$list" ]]; then
+    [[ "$list" = - ]] && list=/dev/stdin
+    while IFS= read -r name; do
+        mkdir -p "$to$(dirname "$name")"
+        cp -a "$from$name" "$to$name"
+    done < "$list"
+    exit
+fi
+mkdir -p "$to"
+if [[ "$from" = */ ]]; then cp -a "$from." "$to"; else cp -a "$from" "$to"; fi
+if [[ -n "$safe" ]]; then find "$to" -type l -lname '/*' -delete; fi
