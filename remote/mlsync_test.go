@@ -178,6 +178,58 @@ func TestLinuxPaths(t *testing.T) {
 	}
 }
 
+func TestCredentialFilesOutsideTheProjectStayHere(t *testing.T) {
+	t.Parallel()
+	base, err := os.MkdirTemp("/tmp", "rlock-leftout-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	root := filepath.Join(base, "app")
+	repository(t, root, map[string]string{"main.py": ""})
+	data := base + "/data"
+	for _, name := range []string{"a.csv", ".docker/daemon.json", ".docker/config.json", ".kube/config", ".git-credentials", ".pypirc", ".gnupg/key", "id_ecdsa"} {
+		write(t, map[string]string{filepath.Join(data, name): "x"})
+	}
+	write(t, map[string]string{base + "/wrap.sh": "cat " + data + "/.pypirc"})
+	kept := []string{data + "/.docker/daemon.json", data + "/a.csv"}
+	for name, tc := range map[string]struct {
+		command string
+		extras  []string
+		reason  string
+	}{
+		"folder":          {command: "ls " + data, extras: kept},
+		"Docker folder":   {command: "ls " + data + "/.docker", extras: kept[:1]},
+		"cluster login":   {command: "cat " + data + "/.kube/config", reason: "credentials"},
+		"registry login":  {command: "cat " + data + "/.docker/config.json", reason: "credentials"},
+		"git login":       {command: "cat " + data + "/.git-credentials", reason: "credentials"},
+		"package login":   {command: "cat " + data + "/.pypirc", reason: "credentials"},
+		"keyring":         {command: "ls " + data + "/.gnupg", reason: "credentials"},
+		"key":             {command: "cat " + data + "/id_ecdsa", reason: "credentials"},
+		"key in a script": {command: "sh " + base + "/wrap.sh", reason: "credentials"},
+	} {
+		for mode, mlSync := range map[string]bool{"": false, " with ml_sync": true} {
+			t.Run(name+mode, func(t *testing.T) {
+				t.Parallel()
+				cfg := Config{Host: "pc", MLSync: mlSync, Projects: map[string]Project{root: {}}}
+				plan := resolve(t, cfg, root, tc.command)
+				if tc.reason != "" {
+					if plan.Host != "" || !strings.Contains(plan.LocalReason, tc.reason) {
+						t.Errorf("host = %q, reason = %q, want %q", plan.Host, plan.LocalReason, tc.reason)
+					}
+					return
+				}
+				if plan.Host == "" {
+					t.Fatal(plan.LocalReason)
+				}
+				if got := slices.Sorted(maps.Keys(plan.bundle.extras)); !slices.Equal(got, tc.extras) {
+					t.Errorf("copied %v, want %v", got, tc.extras)
+				}
+			})
+		}
+	}
+}
+
 func TestPathsOfOtherMachinesStayTheSame(t *testing.T) {
 	t.Parallel()
 	text := "cat /tmp/rlock-none/a:/private/tmp/b $X/tmp/c /Users/me/x, /var/folders/a/b/ '/opt/homebrew/bin' x=/Volumes/D/y http://h/tmp/z"
@@ -194,8 +246,8 @@ func TestPathsOfOtherMachinesStayTheSame(t *testing.T) {
 func TestPythonFoldersAreNotCopied(t *testing.T) {
 	t.Parallel()
 	root := linuxDir(t)
-	built := []string{".venv/lib/a.py", "pkg/__pycache__/a.pyc", ".pytest_cache/x", "src/app.egg-info/PKG-INFO", ".git-credentials"}
-	files := map[string]string{"train.py": "x", "venv.py": "x", "tests/fixture.egg-info/PKG-INFO": "x"}
+	built := []string{".venv/lib/a.py", "pkg/__pycache__/a.pyc", ".pytest_cache/x", "src/app.egg-info/PKG-INFO"}
+	files := map[string]string{"train.py": "x", "venv.py": "x", "tests/fixture.egg-info/PKG-INFO": "x", ".git-credentials": "x"}
 	for _, name := range built {
 		files[name] = "x"
 	}
@@ -209,7 +261,7 @@ func TestPythonFoldersAreNotCopied(t *testing.T) {
 		}
 		for name := range files {
 			_, err := os.Stat(filepath.Join(dst, "src", name))
-			if sent, want := err == nil, !on || !slices.Contains(built, name); sent != want {
+			if sent, want := err == nil, name != ".git-credentials" && (!on || !slices.Contains(built, name)); sent != want {
 				t.Errorf("ml_sync %v: %s sent = %v, want %v", on, name, sent, want)
 			}
 		}

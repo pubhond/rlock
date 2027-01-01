@@ -20,7 +20,6 @@ var (
 	userPath   = regexp.MustCompile(`^/(?:home|root|workspaces?|var/tmp)(?:/|$)`)
 	// Folders a Python tool recreates on the PC.
 	pythonBuilt = map[string]bool{".venv": true, "__pycache__": true, ".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".ipynb_checkpoints": true, ".tox": true, ".nox": true}
-	moreSecrets = map[string]bool{".git-credentials": true, ".pypirc": true, ".gnupg": true, ".kube": true, ".huggingface": true, ".credentials.json": true, ".vault-token": true, ".dockercfg": true, ".dockerconfigjson": true, "application_default_credentials.json": true, "id_ecdsa": true, "id_dsa": true}
 )
 
 // mentions returns the index pairs of the local paths in text, like localPath does.
@@ -131,25 +130,22 @@ func (b *bundle) refuses(p, rel string, project Project) string {
 
 // skips reports whether a file of a project stays where it is, in both directions.
 func (b *bundle) skips(project Project, rel string) bool {
-	return b.cfg.MLSync && (secret(rel) || builtByPython(rel) && !slices.Contains(project.Include, rel))
+	return b.cfg.MLSync && builtByPython(rel) && !slices.Contains(project.Include, rel)
 }
 
 func (b *bundle) private(p string) bool {
-	if !b.strict {
-		return false
-	}
-	return secret(p) || hiddenAtHome(p)
+	return b.strict && hiddenAtHome(p)
 }
 
 // omits does the same for a path outside the projects.
 func (b *bundle) omits(p string) bool {
-	if b.private(p) {
+	if secret(p) || b.private(p) {
 		return true
 	}
 	if !b.cfg.MLSync {
 		return false
 	}
-	if secret(p) || builtByPython(p) || userPath.MatchString(p) && hidden(p) {
+	if builtByPython(p) || userPath.MatchString(p) && hidden(p) {
 		return true
 	}
 	_, err := os.Lstat(filepath.Join(p, "pyvenv.cfg"))
@@ -180,19 +176,6 @@ func searchPath(p string) bool {
 func builtByPython(name string) bool {
 	for part := range strings.SplitSeq(name, "/") {
 		if pythonBuilt[part] || strings.HasSuffix(part, ".egg-info") {
-			return true
-		}
-	}
-	return false
-}
-
-func secret(name string) bool {
-	name = strings.ToLower(strings.TrimPrefix(name, "/"))
-	if strings.HasSuffix("/"+name, "/.docker/config.json") {
-		return true
-	}
-	for part := range strings.SplitSeq(name, "/") {
-		if part != ".git" && part != "node_modules" && part != ".rlock-artifacts" && excluded(part, nil) || moreSecrets[part] {
 			return true
 		}
 	}
