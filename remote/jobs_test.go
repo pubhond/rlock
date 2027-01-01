@@ -565,6 +565,32 @@ ln -s app.js site/link.js; cd - >/dev/null; mkdir -p web/report; echo x > web/re
 	}
 }
 
+func TestCollectTakesOnlyTheReport(t *testing.T) {
+	p := newPC(t)
+	p.write("remote.json", fmt.Sprintf(`{"host":"fixture","projects":{%q:{"artifacts":["web/report"]}}}`, p.src))
+	p.write("bin/rsync", `#!/bin/bash
+for to; do :; done
+"$RSYNC_DOUBLE" "$@" || exit
+case "$*" in */src/web/report*) echo x > "$to/beside.txt"; echo x > "$to/report.txt"; echo x > "$to/../top.txt" ;; esac
+`)
+	if err := os.Chmod(filepath.Join(p.dir, "bin/rsync"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	stand, err := filepath.Abs("testdata/jobs/rsync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RSYNC_DOUBLE", stand)
+	id := p.detach(remote.Job{}, `mkdir -p web/report; echo page > web/report/index.html`)
+	p.awaitStatus(id, "succeeded")
+	if _, err := p.ask("collect", id, "-clean"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.under("work/app/.rlock-artifacts/" + id); !slices.Equal(got, []string{"web/report/index.html"}) {
+		t.Errorf("collected %q", got)
+	}
+}
+
 func TestCollectGoesOnWithArtifacts(t *testing.T) {
 	p := newPC(t)
 	p.write("bin/rsync", `#!/bin/bash

@@ -34,7 +34,7 @@ func Receive(key, to string, pull func(dir string) error, pick func(name string)
 	if err := place(dir, to, pick); err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	return discard(dir)
 }
 
 func incoming(key string) (string, func(), error) {
@@ -48,24 +48,46 @@ func incoming(key string) (string, func(), error) {
 	}
 	for _, e := range entries {
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > history.Retention {
-			os.RemoveAll(filepath.Join(base, e.Name()))
+			old := filepath.Join(base, e.Name())
+			if release, ok := hold(old); ok {
+				discard(old)
+				release()
+			}
 		}
 	}
 	dir := filepath.Join(base, key)
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", nil, err
 	}
-	if f, err := os.Open(dir); err == nil {
-		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
-			held, err := f.Stat()
-			if now, e := os.Lstat(dir); err == nil && e == nil && os.SameFile(held, now) {
-				return dir, func() { f.Close() }, nil
-			}
-		}
-		f.Close()
+	if release, ok := hold(dir); ok {
+		return dir, release, nil
 	}
-	dir, err = os.MkdirTemp(base, key+"-")
-	return dir, func() { os.RemoveAll(dir) }, err
+	if dir, err = os.MkdirTemp(base, key+"-"); err != nil {
+		return "", nil, err
+	}
+	release, ok := hold(dir)
+	if !ok {
+		return "", nil, errors.New("could not lock " + dir)
+	}
+	return dir, func() {
+		discard(dir)
+		release()
+	}, nil
+}
+
+func hold(dir string) (release func(), ok bool) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, false
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		held, err := f.Stat()
+		if now, e := os.Lstat(dir); err == nil && e == nil && os.SameFile(held, now) {
+			return func() { f.Close() }, true
+		}
+	}
+	f.Close()
+	return nil, false
 }
 
 func place(from, to string, pick func(string) string) error {

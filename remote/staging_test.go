@@ -114,3 +114,56 @@ func TestReceive(t *testing.T) {
 		t.Errorf("left %v, err = %v, want only fresh", left, err)
 	}
 }
+
+func TestReceiveRemovesReadOnlyFolders(t *testing.T) {
+	t.Setenv("RLOCK_DIR", t.TempDir())
+	out, other := t.TempDir(), t.TempDir()
+	if err := os.Chmod(other, 0555); err != nil {
+		t.Fatal(err)
+	}
+	waiting := filepath.Join(os.Getenv("RLOCK_DIR"), incomingDir)
+	t.Cleanup(func() { discard(waiting) })
+	err := Receive("job", out, func(dir string) error {
+		write(t, map[string]string{dir + "/mod/deep/a.go": "a"})
+		return errors.Join(os.Symlink(other, dir+"/mod/link"), os.Chmod(dir+"/mod/deep", 0555), os.Chmod(dir+"/mod", 0555))
+	}, every)
+	if err != nil {
+		t.Error(err)
+	}
+	if data, err := os.ReadFile(out + "/mod/deep/a.go"); err != nil || string(data) != "a" {
+		t.Errorf("a.go = %q, %v", data, err)
+	}
+	if left, err := os.ReadDir(waiting); err != nil || len(left) > 0 {
+		t.Errorf("left %v, err = %v", left, err)
+	}
+	if info, err := os.Stat(other); err != nil || info.Mode().Perm() != 0555 {
+		t.Errorf("the folder behind the link changed: %v, %v", info, err)
+	}
+}
+
+func TestReceiveLeavesARunningTransferAlone(t *testing.T) {
+	t.Setenv("RLOCK_DIR", t.TempDir())
+	out := t.TempDir()
+	before := time.Now().Add(-history.Retention - time.Hour)
+	running := func(then func() error) func(string) error {
+		return func(dir string) error {
+			write(t, map[string]string{dir + "/" + filepath.Base(dir): "x"})
+			if err := errors.Join(os.Chtimes(dir, before, before), then()); err != nil {
+				return err
+			}
+			_, err := os.Stat(dir + "/" + filepath.Base(dir))
+			return err
+		}
+	}
+	err := Receive("job", out, running(func() error {
+		return Receive("job", out, running(func() error {
+			return Receive("other", out, func(string) error { return nil }, every)
+		}), every)
+	}), every)
+	if err != nil {
+		t.Error(err)
+	}
+	if left, err := os.ReadDir(out); err != nil || len(left) != 2 {
+		t.Errorf("received %v, err = %v, want two files", left, err)
+	}
+}

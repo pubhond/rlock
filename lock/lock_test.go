@@ -32,7 +32,7 @@ func info(project string) lock.Info {
 
 func TestOpenRejectsBadNames(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"", "../x", "a/b", ".hidden", "history"} {
+	for _, name := range []string{"", "../x", "a/b", ".hidden", "history", "incoming"} {
 		if _, err := lock.Open(t.TempDir(), name); err == nil {
 			t.Errorf("Open(%q) = nil error, want error", name)
 		}
