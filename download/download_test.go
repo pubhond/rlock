@@ -231,3 +231,112 @@ func TestListAndCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestPlantedLinks(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(serve(`"a"`, body))
+	t.Cleanup(srv.Close)
+	for name, tc := range map[string]struct {
+		link, to string
+		name     string
+		within   bool
+		fail     bool
+	}{
+		"the part":                  {link: "set/x.bin.part", to: "host/file"},
+		"what is known of the part": {link: "set/x.bin.part.json", to: "host/file"},
+		"the lock":                  {link: "set/.rlock-downloads.lock", to: "host/new"},
+		"the record":                {link: "set/.rlock-downloads.txt", to: "host/file"},
+		"a part that is not there":  {link: "set/x.bin.part", to: "host/new"},
+		"a part inside the folder":  {link: "set/x.bin.part", to: "set/mine"},
+		"the file itself":           {link: "set/x.bin", to: "host/file", fail: true},
+		"a subfolder":               {link: "set/sub", to: "host", name: "sub/x.bin", fail: true},
+		"a folder above the file":   {link: "set/sub", to: "host", name: "sub/deep/x.bin", fail: true},
+		"the folder, in a cache":    {link: "set", to: "host", within: true, fail: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			host, dir := filepath.Join(root, "host"), filepath.Join(root, "cache", "set")
+			for _, d := range []string{host, filepath.Join(root, "cache")} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.within {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range []string{filepath.Join(host, "file"), filepath.Join(root, "cache", "mine")} {
+				if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := func(path string) string {
+				if rest, ok := strings.CutPrefix(path, "set/"); ok {
+					return filepath.Join(dir, rest)
+				}
+				if path == "set" {
+					return dir
+				}
+				return filepath.Join(root, path)
+			}
+			if tc.to == "set/mine" {
+				if err := os.WriteFile(at(tc.to), []byte("mine"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(at(tc.to), at(tc.link)); err != nil {
+				t.Fatal(err)
+			}
+			f := fetcher(dir)
+			if tc.within {
+				f.Within = filepath.Join(root, "cache")
+			}
+			items := []download.Item{{URL: srv.URL + "/x.bin", Name: tc.name}}
+			if err := download.Check(items); err != nil {
+				t.Fatal(err)
+			}
+			var got download.Result
+			err := f.Run(t.Context(), items, func(r download.Result) { got = r })
+			if failed := err != nil || got.Error != ""; failed != tc.fail {
+				t.Errorf("Run = %v, result %+v", err, got)
+			}
+			if entries, _ := os.ReadDir(host); len(entries) != 1 {
+				t.Errorf("%d files are outside the folder, want the one that was there", len(entries))
+			}
+			for _, file := range []string{filepath.Join(host, "file"), at("set/mine")} {
+				if data, err := os.ReadFile(file); err == nil && string(data) != "mine" {
+					t.Errorf("%s was changed to %d bytes", file, len(data))
+				}
+			}
+			if !tc.fail {
+				if data, _ := os.ReadFile(filepath.Join(dir, "x.bin")); !bytes.Equal(data, body) {
+					t.Errorf("the download has %d bytes", len(data))
+				}
+			}
+		})
+	}
+}
+
+func TestRecordFollowsTheFile(t *testing.T) {
+	t.Parallel()
+	other := bytes.Repeat([]byte("other"), 50_000)
+	serving := atomic.Pointer[[]byte]{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serve(`"`+sum(*serving.Load())+`"`, *serving.Load())(w, r)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	for _, content := range [][]byte{body, other, body} {
+		serving.Store(&content)
+		os.Remove(filepath.Join(dir, "x.bin"))
+		if got := one(t, fetcher(dir), download.Item{URL: srv.URL + "/x.bin"}); got.Error != "" {
+			t.Fatal(got.Error)
+		}
+	}
+	records := download.Records(dir)
+	if last := records[len(records)-1]; last.SHA256 != sum(body) {
+		t.Errorf("the record says %s, the file is %s", last.SHA256, sum(body))
+	}
+}

@@ -133,6 +133,10 @@ func Records(dir string) []Record {
 	if err != nil {
 		return nil
 	}
+	return records(data)
+}
+
+func records(data []byte) []Record {
 	var all []Record
 	for line := range strings.Lines(string(data)) {
 		f := strings.SplitN(strings.TrimSpace(line), "  ", 4)

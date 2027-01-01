@@ -41,6 +41,8 @@ type downloadOrder struct {
 	Items    []download.Item `json:"items"`
 	Dataset  *remote.Dataset `json:"dataset,omitempty"`
 	Failed   bool            `json:"failed,omitempty"` // a file failed in an earlier turn
+
+	within string
 }
 
 // downloadEvent is a line that the receiving side writes to stdout.
@@ -156,6 +158,9 @@ func downloadCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "[rlock] saving to", place)
 	default:
 		if order.To, err = filepath.Abs(*to); err != nil {
+			return fail(err)
+		}
+		if order.within, err = remote.CacheOf(home, id.Project, order.To); err != nil {
 			return fail(err)
 		}
 		place = order.To
@@ -332,6 +337,7 @@ func (t turns) yieldAfter(ctx context.Context, turn time.Duration, yield func())
 
 func downloadHere(ctx context.Context, order downloadOrder, tell func(downloadEvent)) error {
 	f := download.New(order.To, order.Rate, order.Parallel)
+	f.Within = order.within
 	events, done := make(chan downloadEvent), make(chan error, 1)
 	go func() {
 		done <- f.Run(ctx, order.Items, func(r download.Result) { events <- downloadEvent{Result: &r, Received: f.Received()} })
@@ -511,7 +517,7 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 		var to string
 		switch {
 		case order.To != "":
-			to, err = remote.CacheFolder(home, order.Project, order.To)
+			order.within, to, err = remote.CacheFolder(home, order.Project, order.To)
 		case cfg.DownloadsDir == "":
 			err = fmt.Errorf("-to needs a folder, or downloads_dir in %s on the machine that downloads", match.GlobalPath())
 		default:
