@@ -47,7 +47,7 @@ Every part is optional, and a rough guess is fine. With `jobs` above 1:
 
 - **`cores`** and **`mem`** count for scripts, and for other commands without past runs. Measured numbers win otherwise.
 - **`time`** of at most 5 minutes lets a run pass one that waits for room, for up to 30 minutes. With `cores`, `mem` and no ports, a run within the limits of the [fast lane](fast-lane.md) (30 seconds, 4 cores, 3 GB) skips the lock. An estimate of a command that took over 2 minutes the last time does neither.
-- **`ports`** is `none` or every fixed port the run uses, databases included. Runs that name different ports may go together, browser runs too. A run that does not say is kept apart from all others that use ports. Saying it also has the effect of `share_worktrees`.
+- **`ports`** is `none` or every fixed port the run uses, databases included. Runs that name different ports may go together, browser runs too. A run that does not say is kept apart from all others that use ports. On an EC2 worker that also goes for every run that mentions Docker. Saying it also has the effect of `share_worktrees`.
 - **`writes=none`** says that the run changes no file in its worktree. Two such runs may go together in one worktree.
 
 Afterwards rlock says what a script really used, as an estimate to copy, unless the one given was close. Nothing stops a run that uses more than it said, but the memory guard still applies. An estimate has no effect on the PC.

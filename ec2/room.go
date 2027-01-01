@@ -36,25 +36,40 @@ type Room struct {
 	FreeGB        *float64 `json:"free_gb"`
 }
 
-func (r Room) Fits(ahead []Need, me Need) bool {
-	if !r.Carries || r.Draining || r.FreeGB != nil && *r.FreeGB < leastDisk {
-		return false
+func (r Room) Full(ahead []Need, me Need) string {
+	switch {
+	case !r.Carries:
+		return "the EC2 worker was started by an older rlock, which cannot take waiting jobs"
+	case r.Draining:
+		return "the EC2 worker is being removed"
+	case r.FreeGB != nil && *r.FreeGB < leastDisk:
+		return "the disk of the EC2 worker is almost full"
 	}
 	places, cores := r.Slots-r.Running, r.Cores-r.ReservedCores
 	memory := r.MemoryMB - max(r.ReservedMB, r.UsedMB) - max(1024, r.MemoryMB/16)
 	ports := !slices.Contains(r.Resources, hostPorts)
-	fits := func(n Need) bool {
-		return places > 0 && n.Cores <= cores && n.MemoryMB <= memory && (ports || !n.Ports)
+	lacks := func(n Need) string {
+		switch {
+		case places <= 0:
+			return "all job slots of the EC2 worker are taken"
+		case n.Cores > cores:
+			return fmt.Sprintf("it needs %d cores, and the EC2 worker has %d for it now", n.Cores, max(0, cores))
+		case n.MemoryMB > memory:
+			return fmt.Sprintf("it needs %.1f GB of memory, and the EC2 worker has %.1f GB for it now", float64(n.MemoryMB)/1024, float64(max(0, memory))/1024)
+		case n.Ports && !ports:
+			return "it may use fixed ports, as Docker and browser runs do, and another such run goes first on the EC2 worker. If it uses none, start it with -needs ports=none"
+		}
+		return ""
 	}
 	for _, n := range ahead {
-		if fits(n) {
+		if lacks(n) == "" {
 			places--
 			cores -= n.Cores
 			memory -= n.MemoryMB
 			ports = ports && !n.Ports
 		}
 	}
-	return fits(me)
+	return lacks(me)
 }
 
 func (w *Worker) Room(ctx context.Context) (Room, error) {

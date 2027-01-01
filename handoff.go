@@ -53,6 +53,7 @@ type mover struct {
 	project  string
 	worktree string
 	need     ec2.Need
+	noPorts  bool
 	stays    string
 	next     time.Time
 	reads    bool
@@ -186,7 +187,7 @@ func (m *mover) pack(worker *ec2.Worker) (string, error) {
 		return why, err
 	}
 	m.carry, m.checked = carry, time.Now()
-	m.need.Ports = m.need.Ports || usesDocker.MatchString(carry.Text())
+	m.need.Ports = m.need.Ports || !m.noPorts && usesDocker.MatchString(carry.Text())
 	return "", nil
 }
 
@@ -221,8 +222,7 @@ func (m *mover) send(ctx context.Context, p lock.Place, worker *ec2.Worker, want
 		}
 		ahead = append(ahead, n)
 	}
-	if !room.Fits(ahead, m.need) {
-		m.full = "there is no room on the EC2 worker now"
+	if m.full = room.Full(ahead, m.need); m.full != "" {
 		return false, p.Offer(want, m.full)
 	}
 	if why, err := m.pack(worker); why != "" || err != nil {
