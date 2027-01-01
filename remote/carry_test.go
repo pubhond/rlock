@@ -742,6 +742,23 @@ func TestCarryStaysForAPrivateModule(t *testing.T) {
 	}
 }
 
+func TestCarryStaysForALinkIntoTheHomeFolder(t *testing.T) {
+	s := newSite(t, nil)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	put(t, home, map[string]string{".config/gh/hosts.yml": "token"})
+	for link, target := range map[string]string{"hosts": ".config/gh/hosts.yml", "conf": ".config"} {
+		if err := os.Symlink(filepath.Join(home, target), filepath.Join(s.scripts, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"hosts", "conf", "conf/gh/hosts.yml"} {
+		if _, why := s.carry(t, "cat", filepath.Join(s.scripts, name)); !strings.Contains(why, "credentials") {
+			t.Errorf("%s: why = %q", name, why)
+		}
+	}
+}
+
 func TestCarrySendsPrivatePackages(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("GOPRIVATE", "example.com/ours/*")
@@ -758,6 +775,7 @@ func TestCarrySendsPrivatePackages(t *testing.T) {
 		"cache/download/example.com/ours/deep/@v/v0.1.0.mod":                            "only its requirements",
 		"cache/download/example.com/theirs/lib/@v/v1.0.0.zip":                           "not ours",
 		"cache/download/example.com/ours/other/@v/v1.0.0.lock":                          "",
+		`cache/download/example.com/ours/x\..\y/@v/v1.0.0.zip`:                          "zip",
 	})
 	wheels := t.TempDir()
 	put(t, wheels, map[string]string{"acme-1.0-py3-none-any.whl": "wheel"})
@@ -810,7 +828,7 @@ func TestCarrySendsPrivatePackages(t *testing.T) {
 		"sum that climbs out":         {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/../theirs/lib", "v1.0.0"), args: []string{"go", "test", "./..."}},
 		"sum with a dot part":         {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/./Lib", "v1.2.3"), args: []string{"go", "test", "./..."}},
 		"sum with an empty part":      {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours//Lib", "v1.2.3"), args: []string{"go", "test", "./..."}},
-		"sum with a backslash":        {settings: map[string]any{"send_go_modules": ours}, files: gosum(`example.com/ours/x\..\y`, "v1.2.3"), args: []string{"go", "test", "./..."}},
+		"sum with a backslash":        {settings: map[string]any{"send_go_modules": ours}, files: gosum(`example.com/ours/x\..\y`, "v1.0.0"), args: []string{"go", "test", "./..."}},
 		"sum with a marked letter":    {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/!lib", "v1.2.3"), args: []string{"go", "test", "./..."}},
 		"sum with a climbing version": {settings: map[string]any{"send_go_modules": ours}, files: gosum("example.com/ours/deep", "../../../theirs/lib/@v/v1.0.0"), args: []string{"go", "test", "./..."}},
 		"go.mod that climbs out":      {settings: map[string]any{"send_go_modules": ours}, files: gomod("require example.com/ours/../theirs/lib v1.0.0"), args: []string{"go", "test", "./..."}},

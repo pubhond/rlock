@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-var secretNames = map[string]bool{".ssh": true, ".aws": true, ".npmrc": true, ".netrc": true, "credentials.yaml": true, "credentials.json": true, "id_rsa": true, "id_ed25519": true, ".env": true, ".git-credentials": true, ".pypirc": true, ".gnupg": true, ".kube": true, ".huggingface": true, ".credentials.json": true, ".vault-token": true, ".dockercfg": true, ".dockerconfigjson": true, "application_default_credentials.json": true, "id_ecdsa": true, "id_dsa": true}
+var secretNames = map[string]bool{".ssh": true, ".aws": true, ".npmrc": true, ".netrc": true, "credentials.yaml": true, "credentials.json": true, "id_rsa": true, "id_ed25519": true, ".env": true, ".git-credentials": true, ".pypirc": true, ".gnupg": true, ".kube": true, ".huggingface": true, ".credentials.json": true, ".vault-token": true, ".dockercfg": true, ".dockerconfigjson": true, "application_default_credentials.json": true, "id_ecdsa": true, "id_dsa": true, "id_ed25519_sk": true, "id_ecdsa_sk": true, ".pgpass": true}
 
 func (p Project) Snapshot(ctx context.Context, root, dst string) error {
 	return p.snapshot(ctx, root, dst, func(string) bool { return false })
@@ -121,6 +121,13 @@ func copyEntry(src *os.Root, name, dst string) error {
 }
 
 func CopyInputs(dir, dst string) error {
+	full, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if full, err = filepath.EvalSymlinks(full); err != nil {
+		return err
+	}
 	src, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -134,7 +141,7 @@ func CopyInputs(dir, dst string) error {
 		if err != nil {
 			return err
 		}
-		if excluded(name, nil) || secret(filepath.Join(filepath.Base(dir), name)) || entry.Type()&os.ModeSymlink != 0 {
+		if excluded(name, nil) || secret(filepath.Join(full, name)) || entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("refusing EC2 input %q", name)
 		}
 		if entry.IsDir() {

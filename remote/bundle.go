@@ -135,7 +135,7 @@ func (b *bundle) add(p string) {
 	switch {
 	case err != nil:
 		b.shared = append(b.shared, p)
-	case excluded(strings.TrimPrefix(p, "/"), nil) || secret(real) || b.private(p):
+	case excluded(strings.TrimPrefix(p, "/"), nil) || secret(real) || b.private(p) || b.private(canonical(real)):
 		b.reason = "it uses " + p + ", which may hold credentials"
 	case info.IsDir():
 		b.shared = append(b.shared, p)
@@ -169,7 +169,7 @@ func (b *bundle) addTree(p, root string) {
 		b.reason = err.Error()
 		return
 	}
-	if _, err := os.Lstat(p); err == nil && rel != "." && !strings.Contains(rel, "node_modules") && !slices.Contains(project.Include, rel) && excluded(rel, project.Exclude) {
+	if _, err := os.Lstat(p); err == nil && rel != "." && !strings.Contains(rel, "node_modules") && excluded(rel, project.Exclude) && (secret(rel) || !slices.Contains(project.Include, rel)) {
 		b.reason = "it uses " + p + ", which is not copied to " + b.to
 		return
 	}

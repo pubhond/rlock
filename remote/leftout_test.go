@@ -27,6 +27,9 @@ func TestCredentialFilesAreLeftOut(t *testing.T) {
 		"cloud login":              {file: "application_default_credentials.json"},
 		"ECDSA key":                {file: "keys/id_ecdsa"},
 		"DSA key":                  {file: "id_dsa"},
+		"key on a token":           {file: "id_ed25519_sk"},
+		"other key on a token":     {file: "id_ecdsa_sk"},
+		"database login":           {file: ".pgpass"},
 		"registry login":           {file: ".docker/config.json"},
 		"registry login below":     {file: "ci/.Docker/Config.json"},
 		"other letters":            {file: "ID_ECDSA"},
@@ -77,6 +80,33 @@ func TestCredentialFilesAreNoInputs(t *testing.T) {
 			}
 			if _, err := os.Lstat(filepath.Join(dst, tc.file)); (err == nil) != tc.sent {
 				t.Errorf("copied: %v, want it sent: %v", err, tc.sent)
+			}
+		})
+	}
+}
+
+func TestCredentialFoldersAreNoInputs(t *testing.T) {
+	base := t.TempDir()
+	put(t, base, map[string]string{".aws/sso/cache/token.json": "x", ".kube/config": "x", "wheels/a.whl": "x"})
+	for link, target := range map[string]string{"plain": ".kube", "sso": ".aws/sso", "packages": "wheels"} {
+		if err := os.Symlink(target, filepath.Join(base, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		cwd, dir string
+		sent     bool
+	}{
+		"below a credential folder":  {dir: base + "/.aws/sso/cache"},
+		"link":                       {dir: base + "/plain/"},
+		"through a link":             {dir: base + "/sso/cache"},
+		"the current folder":         {cwd: ".kube", dir: "."},
+		"link to an ordinary folder": {dir: base + "/packages/", sent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(filepath.Join(base, tc.cwd))
+			if err := remote.CopyInputs(tc.dir, t.TempDir()); (err == nil) != tc.sent {
+				t.Errorf("err = %v, want it sent: %v", err, tc.sent)
 			}
 		})
 	}

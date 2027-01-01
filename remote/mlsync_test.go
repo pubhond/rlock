@@ -237,6 +237,21 @@ func TestCredentialFilesOutsideTheProjectStayHere(t *testing.T) {
 	}
 }
 
+func TestNamedCredentialFileInIncludeStaysHere(t *testing.T) {
+	t.Parallel()
+	for name, file := range map[string]string{"login": ".kube/config", "key": "fixtures/id_ecdsa", "environment": ".env"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := filepath.Join(t.TempDir(), "app")
+			repository(t, root, map[string]string{file: "x"})
+			cfg := Config{Host: "pc", Projects: map[string]Project{root: {Include: []string{file}}}}
+			if plan := resolve(t, cfg, root, "cat "+filepath.Join(root, file)); plan.Host != "" || !strings.Contains(plan.LocalReason, "not copied") {
+				t.Errorf("host = %q, reason = %q", plan.Host, plan.LocalReason)
+			}
+		})
+	}
+}
+
 func TestPathsOfOtherMachinesStayTheSame(t *testing.T) {
 	t.Parallel()
 	text := "cat /tmp/rlock-none/a:/private/tmp/b $X/tmp/c /Users/me/x, /var/folders/a/b/ '/opt/homebrew/bin' x=/Volumes/D/y http://h/tmp/z"
