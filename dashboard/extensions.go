@@ -11,6 +11,9 @@ import (
 	"github.com/pubhond/rlock/ext"
 )
 
+// PageHeader is sent by the dashboard page with every request.
+const PageHeader = "X-Rlock-Page"
+
 const (
 	extensionLimit = 10 * time.Second
 	extensionBody  = 1 << 20
@@ -70,6 +73,17 @@ func (s Server) extensionScript(host ext.Host) http.HandlerFunc {
 // to no other. One that hangs or fails is one failed request.
 func (s Server) extensionRequest(host ext.Host) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// A GET passes the check against other websites, and would start the program of
+		// an extension. So only the page may ask: it sends a header that another website
+		// cannot send without asking first, which is refused here too.
+		if site := r.Header.Get("Sec-Fetch-Site"); r.Header.Get(PageHeader) == "" || site != "" && site != "same-origin" {
+			http.Error(w, "only the dashboard page may ask an extension", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodPost {
+			http.Error(w, "an extension takes GET and POST", http.StatusMethodNotAllowed)
+			return
+		}
 		l, ok := s.extensions(host).Find(r.PathValue("name"))
 		if !ok || l.Dashboard == nil {
 			http.NotFound(w, r)

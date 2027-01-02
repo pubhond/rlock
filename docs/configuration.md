@@ -286,6 +286,17 @@ For [batches on a RunPod pod](runpod.md), which costs money while it runs, and f
 - **`DATABASE_URL`**, **`DATABASE_MIGRATION_URL`** and **`DB_PORT`**: in batches on EC2: the PostgreSQL server that the worker starts for each part.
 - **`LOCAL_SERVICES`** (path): in batches on EC2: a program that prints the address of that server when it is called with `postgres`.
 
+### rlock sets these for the program of an extension
+
+A third-party [extension](extensions.md) is a program that rlock starts for each call. It gets:
+
+- **`RLOCK_EXT_API`**: the number of the contract that this rlock speaks. Example: `1`
+- **`RLOCK_EXT_NAME`**: the name of the extension.
+- **`RLOCK_EXT_DIR`**: its own folder, with `extension.json`.
+- **`RLOCK_EXT_STATE`**: a folder for what it keeps, `extensions/<name>` in rlock's state folder. rlock makes it, for your user only.
+- **`RLOCK_EXT_SETTINGS`**: its settings from `extensions` in `config.json`, as JSON. Example: `{"greeting":"Good morning"}`
+- **`RLOCK_BIN`**: the rlock that started it, to ask rlock for something: `"$RLOCK_BIN" status -json`.
+
 ### Internal
 
 rlock sets these for itself. Leave them alone.

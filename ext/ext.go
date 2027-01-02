@@ -224,20 +224,14 @@ func open(dir, name string) (*Loaded, error) {
 	if !ValidName(name) {
 		return nil, errors.New("a name needs small letters, digits and dashes, and a letter first")
 	}
-	folder, err := filepath.EvalSymlinks(filepath.Join(dir, name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("there is no folder %s", filepath.Join(dir, name))
+	folder := filepath.Join(dir, name)
+	if _, err := os.Lstat(folder); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("there is no folder %s", folder)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if err := own(folder, true); err != nil {
+	if err := own(dir, name+"/"+ManifestName); err != nil {
 		return nil, err
 	}
 	file := filepath.Join(folder, ManifestName)
-	if err := own(file, false); err != nil {
-		return nil, err
-	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
@@ -259,28 +253,38 @@ func open(dir, name string) (*Loaded, error) {
 		}
 	}
 	for _, f := range files {
-		if err := own(filepath.Join(folder, filepath.FromSlash(f)), false); err != nil {
+		if err := own(dir, name+"/"+f); err != nil {
 			return nil, err
 		}
 	}
 	return &Loaded{Manifest: m, Dir: folder, files: os.DirFS(folder)}, nil
 }
 
-// own checks that a file or folder of an extension is yours or root's, and
-// that no one else can write it. A link in its place is refused.
-func own(path string, dir bool) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	switch {
-	case dir && !info.IsDir(), !dir && !info.Mode().IsRegular():
-		return fmt.Errorf("%s has to be a %s, not a link or something else", path, map[bool]string{true: "folder", false: "file"}[dir])
-	case !ok || stat.Uid != 0 && int(stat.Uid) != os.Geteuid():
-		return fmt.Errorf("%s belongs to another user", path)
-	case info.Mode().Perm()&0o022 != 0:
-		return fmt.Errorf("%s can be changed by others. Take that away with: chmod go-w %s", path, path)
+// own checks a file of an extension and every folder on the way to it, from
+// the folder of all extensions down: each is yours or root's, no one else can
+// write it, and none is a link, so that the path stays where it was checked.
+func own(dir, file string) error {
+	path, parts := dir, strings.Split(file, "/")
+	for i := -1; i < len(parts); i++ {
+		last := i == len(parts)-1
+		if i >= 0 {
+			path = filepath.Join(path, parts[i])
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		switch {
+		case last && !info.Mode().IsRegular():
+			return fmt.Errorf("%s has to be a file, not a link or something else", path)
+		case !last && !info.IsDir():
+			return fmt.Errorf("%s has to be a folder, not a link or something else", path)
+		case !ok || stat.Uid != 0 && int(stat.Uid) != os.Geteuid():
+			return fmt.Errorf("%s belongs to another user", path)
+		case info.Mode().Perm()&0o022 != 0:
+			return fmt.Errorf("%s can be changed by others. Take that away with: chmod go-w %s", path, path)
+		}
 	}
 	return nil
 }

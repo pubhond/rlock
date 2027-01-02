@@ -109,6 +109,50 @@ func TestLoadThirdParty(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		"the folder of all extensions open to others": {config: named, problem: "can be changed by others", spoil: func(t *testing.T, folder string) {
+			if err := os.Chmod(filepath.Dir(folder), 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a folder that is a link": {config: named, problem: "not a link", spoil: func(t *testing.T, folder string) {
+			elsewhere := filepath.Join(t.TempDir(), "hello")
+			if err := os.Rename(folder, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(elsewhere, folder); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a program behind a link to a folder outside": {config: named, manifest: strings.Replace(small, `"run":"hello.sh"`, `"run":"bin/hello.sh"`, 1), problem: "not a link", spoil: func(t *testing.T, folder string) {
+			outside := t.TempDir()
+			if err := os.WriteFile(filepath.Join(outside, "hello.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(folder, "bin")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a program in a folder others can write": {config: named, manifest: strings.Replace(small, `"run":"hello.sh"`, `"run":"bin/hello.sh"`, 1), problem: "can be changed by others", spoil: func(t *testing.T, folder string) {
+			bin := filepath.Join(folder, "bin")
+			if err := os.Mkdir(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bin, "hello.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(bin, 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a program in a folder of its own": {config: named, manifest: strings.Replace(small, `"run":"hello.sh"`, `"run":"bin/hello.sh"`, 1), on: true, spoil: func(t *testing.T, folder string) {
+			bin := filepath.Join(folder, "bin")
+			if err := os.Mkdir(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bin, "hello.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		"no manifest": {config: named, problem: "no such file", spoil: func(t *testing.T, folder string) {
 			os.Remove(filepath.Join(folder, ManifestName))
 		}},

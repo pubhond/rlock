@@ -1605,7 +1605,22 @@ func dashboardCmd(args []string) int {
 	}
 	srv := dashboard.Server{Store: historyStore(), LockRoot: lock.DefaultRoot(), GlobalConfig: match.GlobalPath(), Extensions: loadExtensions}
 	fmt.Fprintf(os.Stderr, "rlock dashboard on %s\n", dashboard.URL(ln.Addr().String()))
-	if err := http.Serve(ln, srv.Handler()); err != nil {
+	// The background work of extensions ends with the dashboard, so a signal is waited for here.
+	ctx, stop := interruptible()
+	defer stop()
+	background := make(chan struct{})
+	go func() {
+		defer close(background)
+		srv.Background(ctx)
+	}()
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	err = http.Serve(ln, srv.Handler())
+	stop()
+	<-background
+	if err != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "rlock dashboard:", err)
 		return 1
 	}

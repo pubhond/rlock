@@ -1,0 +1,28 @@
+#root {
+  padding: 0.25rem 0;
+}
+form {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+input {
+  height: 2rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--sheet);
+}
+button {
+  height: 2rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--lift);
+}
+.bad {
+  color: var(--bad);
+}
+.muted {
+  color: var(--muted);
+}

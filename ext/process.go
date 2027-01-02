@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -99,26 +98,28 @@ func (p process) Command(ctx context.Context, args []string) int {
 }
 
 // ask starts the program for one call, gives it in on standard input and
-// returns what it printed. It fails when that is too much.
+// returns what it printed. Too much on standard output fails the call. Of
+// standard error only the beginning is kept, for the message of a failure.
 func (p process) ask(ctx context.Context, in []byte, args ...string) ([]byte, error) {
 	cmd, err := p.command(ctx, "", args...)
 	if err != nil {
 		return nil, err
 	}
 	apart(cmd, syscall.SIGKILL)
-	var out, said capped
-	out.limit, said.limit = answerLimit, errorLimit
+	out, said := capped{limit: answerLimit}, capped{limit: errorLimit}
+	// One that prints too much is stopped at once, and not when its time is up.
+	out.stop = func() { cmd.Cancel() }
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in), &out, &said
 	err = cmd.Run()
 	switch {
-	case ctx.Err() != nil:
-		return nil, fmt.Errorf("the extension %s did not answer in time", p.l.Name)
 	case out.over:
 		return nil, fmt.Errorf("the extension %s printed more than %d bytes", p.l.Name, answerLimit)
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("the extension %s did not answer in time", p.l.Name)
 	case err != nil:
-		return nil, fmt.Errorf("the extension %s failed: %s", p.l.Name, cmpOr(strings.TrimSpace(said.String()), err.Error()))
+		return nil, fmt.Errorf("the extension %s failed: %s", p.l.Name, cmpOr(said.text(), err.Error()))
 	}
-	return out.Bytes(), nil
+	return out.kept.Bytes(), nil
 }
 
 func cmpOr(a, b string) string {
@@ -128,20 +129,30 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// capped keeps the first bytes and stops the program that writes more.
+// capped keeps the first bytes and drops what comes after them, so that the
+// program is never held up by what it prints. stop is called once at the limit.
+// The buffer is a field and not embedded: io.Copy would else fill it directly.
 type capped struct {
-	bytes.Buffer
+	kept  bytes.Buffer
 	limit int
 	over  bool
+	stop  func()
 }
 
 func (c *capped) Write(b []byte) (int, error) {
-	if c.Len()+len(b) > c.limit {
+	room := c.limit - c.kept.Len()
+	if len(b) > room {
+		c.kept.Write(b[:room])
+		if !c.over && c.stop != nil {
+			c.stop()
+		}
 		c.over = true
-		return 0, io.ErrShortWrite
+		return len(b), nil
 	}
-	return c.Buffer.Write(b)
+	return c.kept.Write(b)
 }
+
+func (c *capped) text() string { return strings.TrimSpace(c.kept.String()) }
 
 func (p process) Tool(ctx context.Context, name string, arguments json.RawMessage) (any, error) {
 	if len(bytes.TrimSpace(arguments)) == 0 {
@@ -198,15 +209,16 @@ func (p process) Background(ctx context.Context) error {
 		return err
 	}
 	apart(cmd, syscall.SIGTERM)
-	var said capped
-	said.limit = errorLimit
+	// A dashboard that is killed cannot stop it, so the system does where it can.
+	endWithParent(cmd.SysProcAttr)
+	said := capped{limit: errorLimit}
 	cmd.Stderr = &said
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("%s", cmpOr(strings.TrimSpace(said.String()), err.Error()))
+		return fmt.Errorf("%s", cmpOr(said.text(), err.Error()))
 	}
 	return errors.New("it ended by itself")
 }

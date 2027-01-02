@@ -550,7 +550,9 @@ func TestThePageNamesNoExtension(t *testing.T) {
 		t.Error("the page mentions the catalog, which is an extension")
 	}
 	rec = httptest.NewRecorder()
-	server(t).ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:7373/api/ext/catalog/entries", nil))
+	req := httptest.NewRequest("GET", "http://127.0.0.1:7373/api/ext/catalog/entries", nil)
+	req.Header.Set(dashboard.PageHeader, "1")
+	server(t).ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("a request of an extension that is not there = %d, want %d", rec.Code, http.StatusNotFound)
 	}

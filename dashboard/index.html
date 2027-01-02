@@ -1611,6 +1611,13 @@
         color: var(--madder-ink);
       }
 
+      .ext-frame {
+        display: block;
+        width: 100%;
+        margin-top: 0.75rem;
+        border: 0;
+      }
+
       #tip {
         position: fixed;
         z-index: 9;
@@ -5841,7 +5848,7 @@
 
       // Extensions add views and panels. One that comes with rlock runs in this page and
       // may use what is handed to it here. Any other runs in a frame of its own.
-      const ext = { shown: [], owner: {}, made: {}, asked: {}, failed: {} };
+      const ext = { shown: [], owner: {}, made: {}, asked: {}, failed: {}, heights: {} };
       window.rlock = {
         extend(name, make) {
           if (ext.made[name] || !ext.shown.some((e) => e.name === name && e.bundled)) return;
@@ -5903,6 +5910,7 @@
         const shell = (...kids) =>
           kind === "views" ? h("main", { class: "wrap", id: "main", tabindex: -1 }, h("h1", null, title), ...kids) : section(title, "", ...kids);
         const broken = (why) => shell(h("p", { class: "notice" }, `The ${e.name} extension does not work: ${why}.`));
+        if (!e.bundled) return shell(frameOf(e, kind === "views" ? "view" : "panel", id, title));
         if (ext.failed[e.name]) return broken(ext.failed[e.name]);
         const made = ext.made[e.name];
         if (!made) {
@@ -5917,8 +5925,51 @@
           return broken(String(err?.message || err));
         }
       }
+      // frameOf is the page of a third-party extension. Its frame has an origin of its own and
+      // may run scripts, and nothing else: it cannot read this page or make this page's requests.
+      function frameOf(e, kind, id, title) {
+        const key = e.name + ":" + id;
+        return h("iframe", {
+          key,
+          class: "ext-frame",
+          sandbox: "allow-scripts",
+          referrerpolicy: "no-referrer",
+          title,
+          "data-ext": e.name,
+          "data-frame": key,
+          style: `height: ${ext.heights[key] || 160}px`,
+          src: `ext/${encodeURIComponent(e.name)}/frame?${kind}=${encodeURIComponent(id)}`,
+        });
+      }
+      // A frame asks for its own backend through this page. Which extension it is comes from
+      // the window that sent the message, never from what the message says.
+      const framePath = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\?[A-Za-z0-9_.~&=%+-]*)?$/;
+      addEventListener("message", async (event) => {
+        const m = event.data;
+        const frame = [...document.querySelectorAll("iframe[data-ext]")].find((f) => f.contentWindow === event.source);
+        if (!frame || !m || m.rlock !== 1) return;
+        const name = frame.dataset.ext;
+        if (typeof m.height === "number") {
+          ext.heights[frame.dataset.frame] = Math.min(Math.max(Math.round(m.height), 40), 6000);
+          frame.style.height = ext.heights[frame.dataset.frame] + "px";
+          return;
+        }
+        const answer = (more) => event.source.postMessage({ rlock: 1, id: m.id, ...more }, "*");
+        if (!["GET", "POST"].includes(m.method) || typeof m.path !== "string" || !framePath.test(m.path))
+          return answer({ ok: false, error: "a path is words with / between them, and a method is GET or POST" });
+        const path = "ext/" + name + "/" + m.path;
+        try {
+          answer({ ok: true, data: m.method === "GET" ? (await get(path)).data : await post(path, m.body ?? null) });
+        } catch (err) {
+          answer({ ok: false, error: said(err) || LATE });
+        }
+      });
+      setInterval(() => {
+        if (document.hidden) return;
+        for (const frame of document.querySelectorAll("iframe[data-ext]")) frame.contentWindow?.postMessage({ rlock: 1, refresh: true }, "*");
+      }, 5 * SECOND);
       function panelsOn(view) {
-        const panels = ext.shown.flatMap((e) => (e.bundled ? e.panels.filter((p) => p.on === view).map((p) => drawn(e, "panels", p.id, p.title)) : []));
+        const panels = ext.shown.flatMap((e) => e.panels.filter((p) => p.on === view).map((p) => drawn(e, "panels", p.id, p.title)));
         return panels.length ? [h("div", { class: "wrap" }, panels)] : [];
       }
       async function loadExtensions() {
@@ -5989,7 +6040,7 @@
       async function get(path, limit = 10 * SECOND) {
         const signal = AbortSignal.timeout(limit);
         try {
-          const answer = await fetch("api/" + path, { signal });
+          const answer = await fetch("api/" + path, { signal, headers: { "X-Rlock-Page": "1" } });
           if (!answer.ok) throw new Error((await answer.text()).trim() || answer.statusText);
           return { data: await answer.json(), from: answer.headers.get("X-Rlock-Local") };
         } catch (err) {
@@ -6008,7 +6059,7 @@
         try {
           const answer = await fetch("api/" + path, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "X-Rlock-Page": "1" },
             body: JSON.stringify(body),
             signal,
           });

@@ -75,12 +75,14 @@ func (s Server) Handler() http.Handler {
 	host := ext.Host{GlobalConfig: s.GlobalConfig, Library: library, Forget: forget}
 	mux.HandleFunc("GET /api/extensions", s.listExtensions(host))
 	mux.HandleFunc("GET /ext/{name}/script.js", s.extensionScript(host))
+	mux.HandleFunc("GET /ext/{name}/frame", s.extensionFrame(host))
 	mux.HandleFunc("/api/ext/{name}/{path...}", s.extensionRequest(host))
 	return localOnly(http.NewCrossOriginProtection().Handler(mux), s.config().DashboardHosts)
 }
 
 func (s Server) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", pagePolicy(r))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(indexHTML)
 }

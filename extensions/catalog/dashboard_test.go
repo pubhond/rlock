@@ -108,6 +108,7 @@ func request(t *testing.T, h http.Handler, method, path, body string) *httptest.
 	if method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	req.Header.Set(dashboard.PageHeader, "1")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -372,7 +373,9 @@ func TestCatalogContentType(t *testing.T) {
 	registerFake()
 	h := catalogServer(t)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "http://127.0.0.1:7373/api/ext/catalog/entries", strings.NewReader(`{"name":"x","provider":"catalog-test","ref":"x"}`)))
+	req := httptest.NewRequest("POST", "http://127.0.0.1:7373/api/ext/catalog/entries", strings.NewReader(`{"name":"x","provider":"catalog-test","ref":"x"}`))
+	req.Header.Set(dashboard.PageHeader, "1")
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("POST without Content-Type = %d, want %d", rec.Code, http.StatusUnsupportedMediaType)
 	}
