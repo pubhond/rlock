@@ -44,7 +44,7 @@ heavy: HELD by my-app (`sleep 20`, pid 47344) for 2s
 - Codex uses the hook only after you approve it there with `/hooks`.
 - The hook knows common test and build commands. For your own scripts, run `rlock init` in the project and [add them](docs/projects.md).
 
-**4. Watch the queue.** Run `rlock dashboard` and open [127.0.0.1:7373](http://127.0.0.1:7373). On macOS, `rlock service install` keeps it running.
+**4. Watch the queue.** Run `rlock dashboard` and open the link that it prints, which signs your browser in at [127.0.0.1:7373](http://127.0.0.1:7373). On macOS, `rlock service install` keeps it running.
 
 ✨ **And then**
 
@@ -129,7 +129,7 @@ flowchart TD
 |---|---|
 | **Use it** | [Commands and logs](docs/commands.md) · [Dashboard](docs/dashboard.md) · [All settings](docs/configuration.md) |
 | **Set up your projects** | [Projects and the hook](docs/projects.md) · [Fast lane](docs/fast-lane.md) · [Several runs at once](docs/parallel.md) · [Resource limits](docs/resources.md) |
-| **Add more** | [Optional parts](docs/optional-parts.md) · [Detached, container and GPU jobs](docs/jobs.md) · [Downloads and datasets](docs/downloads.md) |
+| **Add more** · [Extensions](docs/extensions.md) | [Optional parts](docs/optional-parts.md) · [Detached, container and GPU jobs](docs/jobs.md) · [Downloads and datasets](docs/downloads.md) · [Named folders](docs/paths.md) · [Catalog of models and datasets](docs/catalog.md) · [Extensions](docs/extensions.md) |
 | **Use other machines** | [A PC](docs/pc.md) · [Windows with WSL2](provisioning/README.md) · [EC2](provisioning/ec2/README.md) · [RunPod](docs/runpod.md) |
 
 ## 🔄 Update

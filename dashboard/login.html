@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>rlock: sign in</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 16px/1.5 system-ui, sans-serif;
+      }
+      body {
+        max-width: 34rem;
+        margin: 12vh auto;
+        padding: 0 1rem;
+      }
+      code,
+      input {
+        font: 0.95rem ui-monospace, monospace;
+      }
+      code {
+        padding: 0.1rem 0.3rem;
+        border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+        border-radius: 4px;
+      }
+      form {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 1rem;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        padding: 0.45rem;
+      }
+      button {
+        padding: 0.45rem 1rem;
+        font: inherit;
+      }
+      #said {
+        min-height: 1.5rem;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Sign in to the rlock dashboard</h1>
+    <p>The dashboard needs a login since it can change things. On the machine that runs it, as the user who runs it, run</p>
+    <p><code>rlock dashboard link</code></p>
+    <p>and open the link that it prints. This browser then stays signed in. In a container: <code>docker exec &lt;container&gt; rlock dashboard link</code>.</p>
+    <p>Or paste the link or its key here:</p>
+    <form id="form">
+      <input id="key" type="password" autocomplete="off" aria-label="Link or key" />
+      <button>Sign in</button>
+    </form>
+    <p id="said" role="status"></p>
+    <script>
+      const said = document.getElementById("said");
+      const keyOf = (text) => {
+        const at = text.indexOf("#key=");
+        return (at < 0 ? text : text.slice(at + 5)).trim();
+      };
+      async function signIn(key) {
+        said.textContent = "Signing in…";
+        try {
+          const answer = await fetch("login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
+          if (!answer.ok) throw new Error((await answer.text()).trim() || answer.statusText);
+          const { page } = await answer.json();
+          try {
+            localStorage.setItem("rlock-page", page);
+          } catch {
+            throw new Error("This browser keeps no data for this address, so it cannot stay signed in. Allow site data for it, or leave private browsing.");
+          }
+          location.replace("./");
+        } catch (err) {
+          said.textContent = err.message;
+        }
+      }
+      const given = location.hash.startsWith("#key=") ? keyOf(location.hash) : "";
+      // The key leaves the address bar and the history at once.
+      history.replaceState(null, "", location.pathname);
+      if (given) signIn(given);
+      document.getElementById("form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const key = keyOf(document.getElementById("key").value);
+        if (key) signIn(key);
+      });
+    </script>
+  </body>
+</html>

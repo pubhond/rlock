@@ -24,7 +24,8 @@ import (
 )
 
 type Config struct {
-	Host       string             `json:"host"`
+	Host       string             `json:"host,omitempty"`
+	Hosts      []string           `json:"hosts,omitempty"`
 	UserBinary bool               `json:"user_binary,omitempty"`
 	Local      []string           `json:"local,omitempty"`
 	MLSync     bool               `json:"ml_sync,omitempty"`
@@ -648,10 +649,7 @@ func readConfig(path string) (Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return cfg, err
 	}
-	if cfg.Host == "" {
-		return cfg, nil
-	}
-	return cfg, checkHost(cfg.Host)
+	return cfg, cfg.normalize()
 }
 
 type noPC struct{}
@@ -670,6 +668,78 @@ func checkHost(host string) error {
 	return nil
 }
 
+// loadConfig is readConfig without the rejection of fields this version does
+// not use yet, for commands that only need the host list. It fails without a host.
+func loadConfig(path string) (Config, error) {
+	var cfg Config
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return cfg, err
+	}
+	if err := cfg.normalize(); err != nil {
+		return cfg, err
+	}
+	return cfg, checkHost(cfg.Host)
+}
+
+// normalize fills the hosts list from host, or picks the default host from it,
+// and checks every alias. Neither is needed: EC2 and RunPod only use the projects.
+func (c *Config) normalize() error {
+	if c.Host != "" && !validHost.MatchString(c.Host) {
+		return errors.New("expected an SSH host alias")
+	}
+	if len(c.Hosts) == 0 {
+		if c.Host != "" {
+			c.Hosts = []string{c.Host}
+		}
+		return nil
+	}
+	seen := make(map[string]bool, len(c.Hosts))
+	hosts := make([]string, 0, len(c.Hosts))
+	for _, host := range c.Hosts {
+		if !validHost.MatchString(host) {
+			return errors.New("expected an SSH host alias")
+		}
+		if !seen[host] {
+			seen[host] = true
+			hosts = append(hosts, host)
+		}
+	}
+	if c.Host == "" {
+		c.Host = hosts[0]
+	}
+	if !seen[c.Host] {
+		hosts = append([]string{c.Host}, hosts...)
+	}
+	c.Hosts = hosts
+	return nil
+}
+
+// Targets lists the configured hosts, with the default host first.
+func (c Config) Targets() []string {
+	hosts := slices.Clone(c.Hosts)
+	if c.Host == "" {
+		return hosts
+	}
+	if !slices.Contains(hosts, c.Host) {
+		hosts = append([]string{c.Host}, hosts...)
+	}
+	return hosts
+}
+
+// Hosts reads the configured host aliases from remote.json, with the default
+// host first.
+func Hosts(path string) ([]string, error) {
+	cfg, err := loadConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.Targets(), nil
+}
+
 type WorkerStatus struct {
 	Host      string       `json:"host"`
 	Resources []lock.State `json:"resources"`
@@ -677,18 +747,8 @@ type WorkerStatus struct {
 }
 
 func Status(ctx context.Context, path string) (WorkerStatus, error) {
-	data, err := os.ReadFile(path)
+	cfg, err := loadConfig(path)
 	if err != nil {
-		return WorkerStatus{}, err
-	}
-	var cfg struct {
-		Host       string `json:"host"`
-		UserBinary bool   `json:"user_binary"`
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return WorkerStatus{}, err
-	}
-	if err := checkHost(cfg.Host); err != nil {
 		return WorkerStatus{}, err
 	}
 	status := WorkerStatus{Host: cfg.Host}

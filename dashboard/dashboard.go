@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/ext"
 	"github.com/pubhond/rlock/fastlane"
 	"github.com/pubhond/rlock/history"
 	"github.com/pubhond/rlock/lock"
@@ -52,25 +54,59 @@ type Server struct {
 	LockRoot     string
 	GlobalConfig string
 	Now          func() time.Time
+	// Extensions finds the extensions that are on, with what the dashboard gives them.
+	Extensions func(ext.Host) *ext.Set
+	// KeyFile holds the key of the login. Empty means dashboard.key beside GlobalConfig.
+	KeyFile string
 }
 
 func (s Server) Handler() http.Handler {
 	s.Store.Cache = &history.Cache{}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.index)
-	mux.HandleFunc("GET /api/runs", s.runs)
-	mux.HandleFunc("GET /api/status", s.status)
-	mux.HandleFunc("GET /api/worker", s.workerStatus())
-	mux.HandleFunc("GET /api/datasets", s.datasets())
-	mux.HandleFunc("GET /api/ec2", s.ec2Status())
-	mux.HandleFunc("GET /api/advice", s.advice)
-	mux.HandleFunc("GET /api/waiting", s.waiting)
-	mux.HandleFunc("GET /api/hours", s.hours)
-	return localOnly(mux, s.config().DashboardHosts)
+	for _, r := range s.routes() {
+		mux.HandleFunc(r.pattern, r.handle)
+	}
+	cfg := s.config()
+	var inner http.Handler = mux
+	if cfg.DashboardLogin == nil || *cfg.DashboardLogin {
+		inner = s.login(mux)
+	}
+	return localOnly(http.NewCrossOriginProtection().Handler(inner), cfg.DashboardHosts)
+}
+
+type route struct {
+	pattern string
+	handle  http.HandlerFunc
+}
+
+// routes is everything that the dashboard answers, apart from the login that stands before it.
+func (s Server) routes() []route {
+	library, forget := s.library()
+	host := ext.Host{GlobalConfig: s.GlobalConfig, Library: library, Forget: forget}
+	return []route{
+		{"GET /{$}", s.index},
+		{"GET /api/runs", s.runs},
+		{"GET /api/status", s.status},
+		{"GET /api/worker", s.workerStatus()},
+		{"GET /api/datasets", s.datasets(library)},
+		{"GET /api/ec2", s.ec2Status()},
+		{"GET /api/advice", s.advice},
+		{"GET /api/waiting", s.waiting},
+		{"GET /api/hours", s.hours},
+		{"GET /api/features", s.features},
+		{"GET /api/extensions", s.listExtensions(host)},
+		{"GET /ext/{name}/script.js", s.extensionScript(host)},
+		{"GET /ext/{name}/frame", s.extensionFrame(host)},
+		{"/api/ext/{name}/{path...}", s.extensionRequest(host)},
+	}
 }
 
 func (s Server) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", pagePolicy(r))
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(indexHTML)
 }
@@ -358,32 +394,73 @@ func (s Server) workerStatus() http.HandlerFunc {
 	}
 }
 
-// datasets asks at most once a minute, because the answer measures folders on the PC.
-func (s Server) datasets() http.HandlerFunc {
+// library asks remote.ReadLibrary at most once a minute, because the answer
+// measures folders on the PC. The datasets view and the catalog's per-host
+// availability share this one cache. forget makes the next call ask again.
+func (s Server) library() (read func(context.Context) remote.LibraryReport, forget func()) {
 	var mu sync.Mutex
 	var next time.Time
 	var report remote.LibraryReport
+	forget = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		next = time.Time{}
+	}
+	return func(ctx context.Context) remote.LibraryReport {
+		mu.Lock()
+		defer mu.Unlock()
+		if s.GlobalConfig != "" && !s.now().Before(next) {
+			home, _ := os.UserHomeDir()
+			got, err := remote.ReadLibrary(ctx, home, filepath.Join(filepath.Dir(s.GlobalConfig), "remote.json"))
+			next = s.now().Add(time.Minute)
+			// Progress is worth asking for more often while there is some.
+			for _, host := range got.Hosts {
+				if slices.ContainsFunc(host.Requests, remote.Request.Active) {
+					next = s.now().Add(15 * time.Second)
+				}
+			}
+			switch {
+			case err == nil:
+				report = got
+			case !errors.Is(err, os.ErrNotExist):
+				// Keep the last-known library for the datasets view, but refresh
+				// the per-host results when there are any, so the catalog still
+				// shows which hosts answered even though the default host is down.
+				if got.Hosts != nil {
+					report.Hosts = got.Hosts
+				}
+				report.Error = err.Error()
+				next = s.now().Add(10 * time.Second)
+			}
+		}
+		return report
+	}, forget
+}
+
+// datasets returns the library, or only that it is switched off.
+func (s Server) datasets(library func(context.Context) remote.LibraryReport) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !remote.Features(s.config()).Datasets {
 			writeJSON(w, remote.LibraryReport{Off: true})
 			return
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		if s.GlobalConfig != "" && !s.now().Before(next) {
-			home, _ := os.UserHomeDir()
-			got, err := remote.ReadLibrary(context.WithoutCancel(r.Context()), home, filepath.Join(filepath.Dir(s.GlobalConfig), "remote.json"))
-			next = s.now().Add(time.Minute)
-			switch {
-			case err == nil:
-				report = got
-			case !errors.Is(err, os.ErrNotExist):
-				report.Error = err.Error()
-				next = s.now().Add(10 * time.Second)
-			}
-		}
-		writeJSON(w, report)
+		writeJSON(w, library(context.WithoutCancel(r.Context())))
 	}
+}
+
+// features reports which optional parts of rlock are switched on.
+func (s Server) features(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, remote.Features(s.config()))
+}
+
+// requireJSON rejects a POST whose Content-Type is not application/json.
+func requireJSON(w http.ResponseWriter, r *http.Request) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
+	return true
 }
 
 func (s Server) ec2Status() http.HandlerFunc {

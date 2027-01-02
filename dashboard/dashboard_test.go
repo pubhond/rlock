@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/dashboard/dashtest"
 	"github.com/pubhond/rlock/history"
 	"github.com/pubhond/rlock/remote"
 )
@@ -30,7 +31,7 @@ func server(t *testing.T) http.Handler {
 			t.Fatal(err)
 		}
 	}
-	return dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }}.Handler()
+	return dashtest.SignedIn(t, dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }})
 }
 
 func TestRunsEndpoint(t *testing.T) {
@@ -106,7 +107,7 @@ func TestRunLog(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := httptest.NewRecorder()
-			h := dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }}.Handler()
+			h := dashtest.SignedIn(t, dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }})
 			h.ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:7373/api/runs", nil))
 			var runs []dashboard.Run
 			if err := json.Unmarshal(rec.Body.Bytes(), &runs); err != nil {
@@ -142,7 +143,7 @@ func TestWorkerStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)
-			h := dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: config, Now: func() time.Time { return now }}.Handler()
+			h := dashtest.SignedIn(t, dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: config, Now: func() time.Time { return now }})
 			ask := func(ctx context.Context) *httptest.ResponseRecorder {
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:7373/api/worker", nil))
@@ -174,7 +175,7 @@ func TestDatasets(t *testing.T) {
 	t.Setenv("HOME", home)
 	config := filepath.Join(home, "config.json")
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.Local)
-	h := dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: config, Now: func() time.Time { return now }}.Handler()
+	h := dashtest.SignedIn(t, dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: config, Now: func() time.Time { return now }})
 	ask := func() remote.LibraryReport {
 		now = now.Add(2 * time.Minute)
 		rec := httptest.NewRecorder()
@@ -293,7 +294,7 @@ func TestAdviceEndpoint(t *testing.T) {
 					}
 				}
 			}
-			h := dashboard.Server{Store: store, LockRoot: t.TempDir(), GlobalConfig: global, Now: func() time.Time { return now }}.Handler()
+			h := dashtest.SignedIn(t, dashboard.Server{Store: store, LockRoot: t.TempDir(), GlobalConfig: global, Now: func() time.Time { return now }})
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:7373/api/advice", nil))
 			if rec.Code != http.StatusOK {
@@ -329,7 +330,7 @@ func TestScriptRunsGroupBySteps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }}.Handler()
+	h := dashtest.SignedIn(t, dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:7373/api/runs", nil))
 	var runs []dashboard.Run
@@ -365,7 +366,7 @@ func TestComparisonDirectories(t *testing.T) {
 			if err := store.Append(r); err != nil {
 				t.Fatal(err)
 			}
-			h := dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }}.Handler()
+			h := dashtest.SignedIn(t, dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }})
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:7373/api/runs", nil))
 			var runs []dashboard.Run
@@ -385,7 +386,7 @@ func TestConfiguredHost(t *testing.T) {
 	if err := os.WriteFile(config, []byte(`{"dashboard_hosts":["box.lan"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: config}.Handler()
+	h := dashtest.SignedIn(t, dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: config})
 	for host, want := range map[string]int{"box.lan:7373": http.StatusOK, "localhost:7373": http.StatusOK, "other.lan:7373": http.StatusForbidden} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", "http://"+host+"/api/status", nil))
@@ -426,10 +427,11 @@ echo '{"uptime":1800,"jobs":[
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	now := func() time.Time { return time.Unix(1700000600, 0) }
 	store := history.Store{Dir: filepath.Join(dir, "history"), Now: now}
-	srv := dashboard.Server{GlobalConfig: filepath.Join(dir, "config.json"), Store: store, Now: now}
+	srv := dashboard.Server{GlobalConfig: filepath.Join(dir, "config.json"), Store: store, Now: now, KeyFile: filepath.Join(dir, dashboard.KeyName)}
 	get := func(path string) string {
 		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "http://localhost/api/"+path, nil))
+		// A new handler each time has not kept the last answer of the worker.
+		dashtest.SignedIn(t, srv).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "http://localhost/api/"+path, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
 		}
@@ -508,7 +510,7 @@ esac
 	write("ssh", "#!/bin/sh\ncat >/dev/null\necho '{\"running\":1}'\n")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	now := time.Unix(1700000600, 0)
-	h := dashboard.Server{GlobalConfig: filepath.Join(dir, "config.json"), Now: func() time.Time { return now }}.Handler()
+	h := dashtest.SignedIn(t, dashboard.Server{GlobalConfig: filepath.Join(dir, "config.json"), Now: func() time.Time { return now }})
 	expect := func(ctx context.Context, when, want string) {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -539,4 +541,20 @@ esac
 	}
 	now = now.Add(21 * time.Second)
 	expect(t.Context(), "the worker was removed", "null")
+}
+
+// The page of the core knows no extension: what one shows comes from its own script.
+func TestThePageNamesNoExtension(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	server(t).ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:7373/", nil))
+	if page := strings.ToLower(rec.Body.String()); strings.Contains(page, "catalog") {
+		t.Error("the page mentions the catalog, which is an extension")
+	}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "http://127.0.0.1:7373/api/ext/catalog/entries", nil)
+	server(t).ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("a request of an extension that is not there = %d, want %d", rec.Code, http.StatusNotFound)
+	}
 }

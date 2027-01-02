@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/download/queue"
 )
 
 func writeConfig(t *testing.T, home, name, content string) {
@@ -188,8 +189,8 @@ func TestReceiveWithoutFolder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("RLOCK_CONFIG", "")
-	order := downloadOrder{Parallel: 1, Project: "..", Items: []download.Item{{URL: server.URL + "/a.bin", Name: "a.bin"}}}
-	receiveIt := func() error { return receive(context.Background(), home, order, func(downloadEvent) {}) }
+	order := queue.Order{Parallel: 1, Project: "..", Items: []download.Item{{URL: server.URL + "/a.bin", Name: "a.bin"}}}
+	receiveIt := func() error { return receive(context.Background(), home, order, func(queue.Event) {}) }
 	if err := receiveIt(); err == nil || !strings.Contains(err.Error(), "downloads_dir") {
 		t.Errorf("nothing configured: %v", err)
 	}

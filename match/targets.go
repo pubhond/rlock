@@ -62,9 +62,10 @@ func HasPC(globalPath string) bool {
 		return !errors.Is(err, os.ErrNotExist)
 	}
 	var cfg struct {
-		Host string `json:"host"`
+		Host  string   `json:"host"`
+		Hosts []string `json:"hosts"`
 	}
-	return json.Unmarshal(data, &cfg) != nil || cfg.Host != ""
+	return json.Unmarshal(data, &cfg) != nil || cfg.Host != "" || len(cfg.Hosts) > 0
 }
 
 // Rule says when a run belongs on the place.

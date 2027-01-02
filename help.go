@@ -94,7 +94,7 @@ func plainHelp(name string, args []string) (rest []string, shown bool) {
 	switch {
 	case first && (name == "gpu" || name == "service"):
 		return []string{"status", "-h"}, false
-	case first && slices.Contains([]string{"job", "ec2", "runpod", "mcp", "hook", "temperature"}, name):
+	case first && (slices.Contains([]string{"job", "ec2", "runpod", "mcp", "hook", "temperature"}, name) || isExtension(name)):
 	case name == "runpod" && slices.ContainsFunc(args, isHelpFlag):
 	case name == "ec2" && args[0] != "up" && args[0] != "down" && slices.ContainsFunc(args, isHelpFlag):
 	default:
@@ -372,7 +372,7 @@ var exitCodes = []struct {
 
 func everySetup() setup {
 	return setup{
-		on:     remote.Enabled{Downloads: true, Datasets: true, Containers: true, GPU: true, Detach: true},
+		on:     remote.Enabled{Downloads: true, Datasets: true, Containers: true, GPU: true, Detach: true, Catalog: true},
 		remote: true, ec2: true, adhoc: true, runpod: true, worker: true, several: true, mac: true,
 	}
 }
@@ -567,9 +567,12 @@ func pages(s, mine setup) []page {
 			examples: []example{{"draw", "open the plots in the browser"}, {"draw -o jobs.html", "write them to a file and do not open it"}},
 		},
 		{
-			name: "dashboard", group: "See what happens", short: "show the queue and the history in a browser", usage: []string{"dashboard [-addr " + dashboard.DefaultAddr + "]"},
-			text:     []string{"It runs until you stop it. The page has no login, so keep it on 127.0.0.1."},
-			examples: []example{{"dashboard", "serve the page on http://" + dashboard.DefaultAddr}},
+			name: "dashboard", group: "See what happens", short: "show the queue and the history in a browser", usage: []string{"dashboard [-addr " + dashboard.DefaultAddr + "]", "dashboard link [-new] [-addr " + dashboard.DefaultAddr + "]"},
+			text: []string{
+				"It runs until you stop it. A browser has to sign in once: in a terminal the dashboard prints a link for that, and rlock dashboard link prints it again.",
+				"The link is a key, kept in " + dashboard.KeyName + " beside config.json. link -new replaces it, which signs every browser out.",
+			},
+			examples: []example{{"dashboard", "serve the page on http://" + dashboard.DefaultAddr}, {"dashboard link", "print the link that signs a browser in"}},
 		},
 		{
 			name: "gpu", group: "See what happens", short: "show the GPUs, their jobs and their queue", usage: []string{"gpu status " + pc + "[-json]"}, needs: []need{needGPU},
@@ -589,6 +592,19 @@ func pages(s, mine setup) []page {
 				when(s.remote, "It is the library of this machine, or that of the PC when this machine has none or with -pc.")},
 			examples: []example{{"datasets", "list every dataset"}, {"datasets wikitext-103", "show one dataset with its files"}},
 			flags:    map[string]need{"pc": needPC},
+		},
+		{
+			name: "extensions", group: "Set up", short: "list the extensions of this machine, and which are on", usage: []string{"extensions [-json]"},
+			text:     []string{"An extension adds commands, tools of rlock mcp and pages of the dashboard. Some come with rlock, and others are folders beside config.json. All are off until \"extensions\" in config.json names them. rlock never installs or updates one."},
+			examples: []example{{"extensions", "show what is there"}},
+		},
+		{
+			name: "paths", group: "Set up", short: "list the folders of this machine that have a name", usage: []string{"paths " + pc + "[-json]"},
+			text: []string{
+				"It shows each name with its folder, who of the jobs may write it, the setting that names it, and whether the folder is there. The names come from \"paths\" in config.json and from the older settings: datasets_dir, downloads_dir, and RLOCK_DATASETS and RLOCK_CACHE_<name> in worker.json.",
+				"A state other than ok says what is wrong: missing, not mounted, or the setting that has to change. Jobs do not get these names yet. docs/paths.md has the settings.",
+			},
+			examples: []example{{"paths", "show the names of this machine"}, {"paths -json", "the same for a script"}},
 		},
 		{
 			name: "init", group: "Set up", short: "write a .rlock.json for a project", usage: []string{"init [-f] [dir]"},
@@ -627,7 +643,7 @@ func pages(s, mine setup) []page {
 	for i := range all {
 		all[i].usage = slices.DeleteFunc(all[i].usage, func(line string) bool { return line == "" })
 	}
-	return all
+	return withExtensions(all, s, mine, needPC)
 }
 
 func downloadPage(s setup, pc string, needPC, needDownloads, needDatasets need) page {

@@ -1,0 +1,361 @@
+{
+  "name": "catalog",
+  "api": 1,
+  "about": "A list of models and datasets that agents can ask for, and how far each is on every host",
+  "needs": [
+    "datasets"
+  ],
+  "commands": [
+    {
+      "name": "catalog",
+      "group": "Downloads",
+      "short": "ask for models and datasets, and keep a list of them",
+      "usage": [
+        "catalog request <ref or name> {host}[-unpack] [-json]",
+        "catalog status [name] {host}[-json]",
+        "catalog cancel|retry|approve <name> {host}[-json]",
+        "catalog list [-json]",
+        "catalog add <ref>",
+        "catalog sync {pc}<name>",
+        "catalog rm [-files] <name>",
+        "catalog worker [-until-idle]"
+      ],
+      "text": [
+        "A ref is a HuggingFace org/name, the page of such a repo, or the address of one file. Each word after rlock catalog has flags of its own: rlock catalog request -h.",
+        "request puts a download in the queue of the machine that should have the files, and returns at once. status shows how far it is, and where a job finds the files. list, add, sync and rm are for a list that you keep and download by hand."
+      ],
+      "examples": [
+        {
+          "command": "catalog request openai-community/gpt2",
+          "does": "ask for a model"
+        },
+        {
+          "command": "catalog status",
+          "does": "show the queue"
+        }
+      ]
+    },
+    {
+      "name": "catalog request",
+      "short": "ask for a model or dataset",
+      "usage": [
+        "catalog request <ref or name> {host}[-unpack] [-name n] [-kind model|dataset] [-provider http|huggingface] [-about \"...\"] [-licence \"...\"] [-sha256 sum] [-json]"
+      ],
+      "text": [
+        "The answer is ready with the path of the files, or says that they are on their way. Asking twice is safe. A licence is needed, so give it when the source does not state one. With -unpack and the name of a dataset that is there, its archives are unpacked."
+      ],
+      "examples": [
+        {
+          "command": "catalog request openai-community/gpt2",
+          "does": "ask for a model"
+        },
+        {
+          "command": "catalog request https://example.org/images.zip -licence cc0 -unpack",
+          "does": "ask for a file and unpack it"
+        }
+      ],
+      "passes_on": true,
+      "remote_flags": [
+        "host"
+      ],
+      "hidden_flags": [
+        "license"
+      ]
+    },
+    {
+      "name": "catalog status",
+      "short": "show how far the requests are",
+      "usage": [
+        "catalog status [name] {host}[-json]"
+      ],
+      "text": [
+        "The states are queued, approval, downloading, unpacking, ready, failed and cancelled. Without a name it shows all requests."
+      ],
+      "examples": [
+        {
+          "command": "catalog status gpt2",
+          "does": "show one request"
+        }
+      ],
+      "passes_on": true,
+      "remote_flags": [
+        "host"
+      ]
+    },
+    {
+      "name": "catalog cancel",
+      "short": "stop a request",
+      "usage": [
+        "catalog cancel <name> {host}[-json]"
+      ],
+      "text": [
+        "What has arrived stays, and a retry goes on from there."
+      ],
+      "examples": [
+        {
+          "command": "catalog cancel gpt2",
+          "does": "stop one request"
+        }
+      ],
+      "passes_on": true,
+      "remote_flags": [
+        "host"
+      ]
+    },
+    {
+      "name": "catalog retry",
+      "short": "queue a failed or cancelled request again",
+      "usage": [
+        "catalog retry <name> {host}[-json]"
+      ],
+      "examples": [
+        {
+          "command": "catalog retry gpt2",
+          "does": "try one request again"
+        }
+      ],
+      "passes_on": true,
+      "remote_flags": [
+        "host"
+      ]
+    },
+    {
+      "name": "catalog approve",
+      "short": "let a request that waits for approval go ahead",
+      "usage": [
+        "catalog approve <name> {host}[-json]"
+      ],
+      "text": [
+        "Requests only wait for approval when catalog_approve_over is set in config.json. The dashboard has a button for it."
+      ],
+      "examples": [
+        {
+          "command": "catalog approve gpt2",
+          "does": "approve one request"
+        }
+      ],
+      "passes_on": true,
+      "remote_flags": [
+        "host"
+      ]
+    },
+    {
+      "name": "catalog list",
+      "short": "show the list that this machine keeps",
+      "usage": [
+        "catalog list [-json] [-dir folder]"
+      ],
+      "examples": [
+        {
+          "command": "catalog list",
+          "does": "show every entry"
+        }
+      ]
+    },
+    {
+      "name": "catalog add",
+      "short": "put a model or dataset on the list",
+      "usage": [
+        "catalog add <ref> [-name n] [-kind model|dataset] [-provider http|huggingface] [-about \"...\"] [-licence \"...\"] [-sha256 sum] [-dir folder]"
+      ],
+      "text": [
+        "It downloads nothing yet. An entry never replaces one from another source: give it another name, or remove that one first."
+      ],
+      "examples": [
+        {
+          "command": "catalog add openai-community/gpt2",
+          "does": "add a model"
+        },
+        {
+          "command": "catalog add https://example.org/images.zip -about \"Photos of birds\" -licence cc0",
+          "does": "add a file"
+        }
+      ],
+      "hidden_flags": [
+        "license"
+      ]
+    },
+    {
+      "name": "catalog sync",
+      "short": "download an entry of the list into the dataset library",
+      "usage": [
+        "catalog sync {pc}[-rate 700k] [-parallel 4] [-dir folder] <name>"
+      ],
+      "text": [
+        "It waits for its turn with every other download. Run it again to resume."
+      ],
+      "examples": [
+        {
+          "command": "catalog sync gpt2",
+          "does": "download one entry"
+        }
+      ],
+      "remote_flags": [
+        "pc"
+      ],
+      "hidden_flags": [
+        "serve"
+      ]
+    },
+    {
+      "name": "catalog rm",
+      "short": "remove an entry from the list",
+      "usage": [
+        "catalog rm [-files] [-dir folder] <name>"
+      ],
+      "text": [
+        "With -files it also deletes the files that a sync or a request brought to this machine, and what was unpacked from them. Everything else stays."
+      ],
+      "examples": [
+        {
+          "command": "catalog rm gpt2",
+          "does": "remove the entry and keep the files"
+        }
+      ]
+    },
+    {
+      "name": "catalog worker",
+      "short": "download what is in the queue of this machine",
+      "usage": [
+        "catalog worker [-until-idle]"
+      ],
+      "text": [
+        "A request starts one by itself, which leaves when the queue is empty. Run it as a service to go on by itself after a restart."
+      ],
+      "examples": [
+        {
+          "command": "catalog worker",
+          "does": "download requests until you stop it"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "request_data",
+      "description": "Ask for a model or dataset to be put on a host. Returns at once: state ready comes with the path a job sees; queued or downloading means it is on its way and needs no further action; approval means a person has to allow it. Do not download it another way while it is on its way. Asking twice is safe.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "Where to get it: a HuggingFace org/name or URL, or a file URL. Leave out for something already known by name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the dataset folder, as data_status shows it"
+          },
+          "host": {
+            "type": "string",
+            "description": "SSH alias of the machine that should have the files. Defaults to this one if it keeps datasets, else the default worker"
+          },
+          "unpack": {
+            "type": "boolean",
+            "default": false,
+            "description": "Unpack zip and tar files before it counts as ready"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "model",
+              "dataset"
+            ]
+          },
+          "about": {
+            "type": "string",
+            "description": "What it is, if the source does not say"
+          },
+          "licence": {
+            "type": "string",
+            "description": "Its licence, if the source does not say. Do not guess: look it up"
+          }
+        },
+        "additionalProperties": false
+      },
+      "idempotent": true,
+      "destructive": false,
+      "open_world": true
+    },
+    {
+      "name": "data_status",
+      "description": "How far requested models and datasets are on a host: state, bytes done and in total, and the path once ready. Without a name it lists the whole queue.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the dataset folder, as data_status shows it"
+          },
+          "host": {
+            "type": "string",
+            "description": "SSH alias of the machine that should have the files. Defaults to this one if it keeps datasets, else the default worker"
+          }
+        },
+        "additionalProperties": false
+      },
+      "read_only": true,
+      "open_world": true
+    },
+    {
+      "name": "cancel_data",
+      "description": "Stop a requested download. What arrived is kept and a retry continues from it.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the dataset folder, as data_status shows it"
+          },
+          "host": {
+            "type": "string",
+            "description": "SSH alias of the machine that should have the files. Defaults to this one if it keeps datasets, else the default worker"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "idempotent": true,
+      "destructive": false,
+      "open_world": true
+    },
+    {
+      "name": "retry_data",
+      "description": "Queue a failed or cancelled download again.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the dataset folder, as data_status shows it"
+          },
+          "host": {
+            "type": "string",
+            "description": "SSH alias of the machine that should have the files. Defaults to this one if it keeps datasets, else the default worker"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "idempotent": true,
+      "destructive": false,
+      "open_world": true
+    }
+  ],
+  "dashboard": {
+    "views": [
+      {
+        "id": "catalog",
+        "label": "Catalog"
+      },
+      {
+        "id": "configure",
+        "label": "Configure"
+      }
+    ],
+    "script": "ui.js"
+  }
+}

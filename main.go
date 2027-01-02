@@ -26,6 +26,7 @@ import (
 
 	"github.com/pubhond/rlock/dashboard"
 	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/ext"
 	"github.com/pubhond/rlock/fastlane"
 	"github.com/pubhond/rlock/history"
 	"github.com/pubhond/rlock/hook"
@@ -129,7 +130,16 @@ func dispatch(name string, args []string) int {
 		return datasetsCmd(args)
 	case "mcp":
 		return mcpCmd(args)
+	case "extensions":
+		return extensionsCmd(args)
+	case "paths":
+		return pathsCmd(args)
 	}
+	set := loadExtensions(ext.Host{})
+	if l, ok := set.Command(name); ok {
+		return extensionCmd(l, append([]string{name}, args...))
+	}
+	warnExtensions(set)
 	fmt.Fprintf(os.Stderr, "[rlock] unknown command %q\n\n%s", name, usageText())
 	return exitUsage
 }
@@ -1588,7 +1598,46 @@ func mib(b int64) string {
 	return fmt.Sprintf("%d MB", b/(1<<20))
 }
 
+// loginOn tells whether the dashboard asks for a login, which only the global config can switch off.
+func loginOn() bool {
+	cfg, _ := match.Load(match.GlobalPath(), "")
+	return cfg.DashboardLogin == nil || *cfg.DashboardLogin
+}
+
+// dashboardLink prints the link that signs a browser in, or replaces the key behind it.
+func dashboardLink(args []string) int {
+	fs := flag.NewFlagSet("dashboard link", flag.ContinueOnError)
+	addr := fs.String("addr", dashboard.DefaultAddr, "address and port of the page")
+	fresh := fs.Bool("new", false, "replace the key, which signs every browser out")
+	if code, ok := parse(fs, args, 0); !ok {
+		return code
+	}
+	if !loginOn() {
+		fmt.Fprintf(os.Stderr, "[rlock] the login is switched off with \"dashboard_login\": false in %s, so there is no link\n", match.GlobalPath())
+		return 1
+	}
+	file := dashboard.KeyFile(match.GlobalPath())
+	read := dashboard.Key
+	if *fresh {
+		read = dashboard.NewKey
+	}
+	key, err := read(file)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "rlock dashboard link:", err)
+		return 1
+	}
+	fmt.Println(dashboard.Link(dashboard.URL(*addr), key))
+	if *fresh {
+		fmt.Fprintln(os.Stderr, "[rlock] every browser is signed out now")
+	}
+	fmt.Fprintln(os.Stderr, "[rlock] open the link in the browser once. It is a key: whoever has it can use the dashboard.")
+	return 0
+}
+
 func dashboardCmd(args []string) int {
+	if len(args) > 0 && args[0] == "link" {
+		return dashboardLink(args[1:])
+	}
 	fs := flag.NewFlagSet("dashboard", flag.ContinueOnError)
 	addr := fs.String("addr", dashboard.DefaultAddr, "address and port of the page")
 	if code, ok := parse(fs, args, 0); !ok {
@@ -1599,9 +1648,54 @@ func dashboardCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "rlock dashboard: %v\nIf the background service is running, open %s instead (rlock service status).\n", err, dashboard.URL(*addr))
 		return 1
 	}
-	srv := dashboard.Server{Store: historyStore(), LockRoot: lock.DefaultRoot(), GlobalConfig: match.GlobalPath()}
+	srv := dashboard.Server{Store: historyStore(), LockRoot: lock.DefaultRoot(), GlobalConfig: match.GlobalPath(), Extensions: loadExtensions}
 	fmt.Fprintf(os.Stderr, "rlock dashboard on %s\n", dashboard.URL(ln.Addr().String()))
-	if err := http.Serve(ln, srv.Handler()); err != nil {
+	switch info, statErr := os.Stderr.Stat(); {
+	case !loginOn():
+		fmt.Fprintln(os.Stderr, "[rlock] the login is switched off (dashboard_login): everyone who reaches this address can read and change things")
+	default:
+		key, err := dashboard.Key(dashboard.KeyFile(match.GlobalPath()))
+		if err != nil {
+			ln.Close()
+			fmt.Fprintln(os.Stderr, "rlock dashboard:", err)
+			return 1
+		}
+		// The link is a key, so it goes to a terminal only, and never into a log.
+		if statErr == nil && info.Mode()&os.ModeCharDevice != 0 {
+			fmt.Fprintf(os.Stderr, "Sign in once with %s\n", dashboard.Link(dashboard.URL(ln.Addr().String()), key))
+		} else {
+			fmt.Fprintln(os.Stderr, "To sign a browser in, run: rlock dashboard link")
+		}
+	}
+	// The background work of extensions ends with the dashboard, so a signal is waited for here.
+	ctx, stop := interruptible()
+	defer stop()
+	background := make(chan struct{})
+	go func() {
+		defer close(background)
+		srv.Background(ctx)
+	}()
+	handler := srv.Handler()
+	// localhost may mean ::1 to a browser. Nobody else should be able to answer there.
+	var also net.Listener
+	if host, port, splitErr := net.SplitHostPort(ln.Addr().String()); splitErr == nil && host == "127.0.0.1" {
+		if also, err = net.Listen("tcp6", net.JoinHostPort("::1", port)); err == nil {
+			go http.Serve(also, handler)
+		} else if errors.Is(err, syscall.EADDRINUSE) {
+			fmt.Fprintf(os.Stderr, "[rlock] another program listens on [::1]:%s, so open the dashboard as 127.0.0.1 and not as localhost\n", port)
+		}
+	}
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+		if also != nil {
+			also.Close()
+		}
+	}()
+	err = http.Serve(ln, handler)
+	stop()
+	<-background
+	if err != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "rlock dashboard:", err)
 		return 1
 	}
@@ -1636,6 +1730,9 @@ func serviceCmd(args []string) int {
 			return 1
 		}
 		fmt.Printf("installed %s\nThe dashboard starts at login and restarts if it stops: %s\n", path, dashboard.URL(*addr))
+		if loginOn() {
+			fmt.Println("Sign a browser in with the link from: rlock dashboard link")
+		}
 	case "uninstall":
 		if err := service.Uninstall(); err != nil {
 			fmt.Fprintln(os.Stderr, "rlock service:", err)

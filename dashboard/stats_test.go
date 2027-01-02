@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/dashboard/dashtest"
 	"github.com/pubhond/rlock/history"
 )
 
@@ -305,7 +306,7 @@ func TestStatsEndpoints(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }}.Handler()
+	h := dashtest.SignedIn(t, dashboard.Server{Store: store, LockRoot: t.TempDir(), Now: func() time.Time { return now }})
 	today := "since=" + url.QueryEscape(now.Add(-12*time.Hour).Format(time.RFC3339))
 	tests := map[string]struct {
 		path       string

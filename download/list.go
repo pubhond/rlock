@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const partSuffix = ".part"
@@ -78,6 +79,8 @@ func Check(items []Item) error {
 		switch {
 		case !filepath.IsLocal(it.Name) || filepath.Clean(it.Name) != it.Name || it.Name == ".":
 			return fmt.Errorf("%s: %q is not a usable file name, so give one", shown(it.URL), it.Name)
+		case strings.ContainsFunc(it.Name, unicode.IsControl):
+			return fmt.Errorf("%s: %q has a line break or another control character in it", shown(it.URL), it.Name)
 		case strings.HasSuffix(it.Name, partSuffix) || path.Base(it.Name) == recordName:
 			return fmt.Errorf("the name %q is reserved", it.Name)
 		case it.SHA256 != "" && !validSum.MatchString(it.SHA256):

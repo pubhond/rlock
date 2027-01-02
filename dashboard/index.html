@@ -13,13 +13,13 @@
     <style>
       :root {
         color-scheme: light dark;
-        --ground: #ebeee9;
-        --sheet: #f9faf8;
-        --lift: #dfe3dd;
-        --ink: #182137;
-        --muted: #535b6c;
-        --rule: #cdd3cd;
-        --edge: #747b84;
+        --ground: #eef1f6;
+        --sheet: #ffffff;
+        --lift: #e3e8f0;
+        --ink: #1a2233;
+        --muted: #5a6478;
+        --rule: #d6dce6;
+        --edge: #747d91;
         --shell: #1f2f60;
         --shell-lift: #2c3f78;
         --chosen: #1f2f60;
@@ -58,13 +58,13 @@
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --ground: #0f1423;
-          --sheet: #181f30;
-          --lift: #1f2740;
-          --ink: #e8ebf4;
-          --muted: #a4abbb;
-          --rule: #2e3548;
-          --edge: #6b7489;
+          --ground: #10141f;
+          --sheet: #1a2133;
+          --lift: #232c42;
+          --ink: #e9edf6;
+          --muted: #a6aec0;
+          --rule: #303950;
+          --edge: #6c7689;
           --shell: #1c2a58;
           --shell-lift: #2a3b73;
           --chosen: #4069c0;
@@ -598,7 +598,7 @@
         min-height: 1.5rem;
         padding: 0 0.5rem;
         border: 1px solid var(--edge);
-        border-radius: 2px;
+        border-radius: 4px;
         background: var(--sheet);
         color: var(--ink);
         font: inherit;
@@ -971,7 +971,7 @@
         min-height: 2rem;
         padding: 0 0.75rem;
         border: 1px solid var(--edge);
-        border-radius: 2px;
+        border-radius: 4px;
         background: var(--sheet);
         color: var(--ink);
         font: inherit;
@@ -1040,7 +1040,7 @@
         height: 2rem;
         padding: 0 0.5rem;
         border: 1px solid var(--edge);
-        border-radius: 2px;
+        border-radius: 4px;
         background: var(--sheet);
         color: var(--ink);
         font: inherit;
@@ -1058,7 +1058,7 @@
       .segments {
         display: flex;
         border: 1px solid var(--edge);
-        border-radius: 2px;
+        border-radius: 4px;
         background: var(--sheet);
       }
       .segments label {
@@ -1611,13 +1611,20 @@
         color: var(--madder-ink);
       }
 
+      .ext-frame {
+        display: block;
+        width: 100%;
+        margin-top: 0.75rem;
+        border: 0;
+      }
+
       #tip {
         position: fixed;
         z-index: 9;
         display: none;
         max-width: min(24rem, calc(100vw - 1rem));
         padding: 0.5rem 0.625rem;
-        border-radius: 2px;
+        border-radius: 4px;
         border: 1px solid var(--edge);
         background: var(--sheet);
         color: var(--ink);
@@ -1801,6 +1808,7 @@
         pcAt: 0,
         sets: null,
         setsError: "",
+        features: null,
         advice: null,
         waiting: null,
         hours: null,
@@ -5788,10 +5796,10 @@
           h(
             "nav",
             { "aria-label": "Views" },
-            Object.entries(VIEWS).map(([view, label]) =>
-              (view !== "datasets" || hasLibrary() || (url.view === view && !db.sets?.off)) &&
-              h("a", { href: viewLink(view), "aria-current": url.view === view ? "page" : null }, label),
-            ),
+            Object.entries(VIEWS).map(([view, label]) => {
+              const datasetTab = view !== "datasets" || hasLibrary() || (url.view === view && !db.sets?.off);
+              return datasetTab && h("a", { href: viewLink(view), "aria-current": url.view === view ? "page" : null }, label);
+            }),
           ),
           url.view !== "now" &&
             h(
@@ -5838,6 +5846,159 @@
         datasets: datasetsView,
       };
 
+      // Extensions add views and panels. One that comes with rlock runs in this page and
+      // may use what is handed to it here. Any other runs in a frame of its own.
+      const ext = { shown: [], owner: {}, made: {}, asked: {}, failed: {}, heights: {} };
+      window.rlock = {
+        extend(name, make) {
+          if (ext.made[name] || !ext.shown.some((e) => e.name === name && e.bundled)) return;
+          const own = (path) => "ext/" + name + "/" + path;
+          const page = {
+            h,
+            said,
+            render,
+            button,
+            summary,
+            bytes,
+            section,
+            count,
+            number,
+            clock,
+            icon,
+            skeleton,
+            view: () => url.view,
+            get: (path) => get(own(path)),
+            post: (path, body) => post(own(path), body),
+            // watch keeps the answer of one of its requests fresh while one of these views is open.
+            watch(path, views) {
+              const key = name + ":" + path;
+              asks[key] = { views, path: () => own(path) };
+              return {
+                data: () => db[key]?.data,
+                error: () => db[key]?.error,
+                refresh() {
+                  asks[key].mark = "";
+                  ask(key);
+                },
+              };
+            },
+            every: (ms, run) => setInterval(() => document.hidden || run(), ms),
+          };
+          try {
+            const made = make(page) || {};
+            if (made.style) document.head.append(Object.assign(document.createElement("style"), { textContent: made.style }));
+            ext.made[name] = made;
+          } catch (err) {
+            ext.failed[name] = String(err?.message || err);
+          }
+          render();
+        },
+      };
+      function wantScript(name) {
+        if (ext.asked[name]) return;
+        ext.asked[name] = true;
+        const script = document.createElement("script");
+        script.src = "ext/" + name + "/script.js";
+        script.onerror = () => {
+          ext.failed[name] = "its script could not be loaded";
+          render();
+        };
+        document.head.append(script);
+      }
+      // drawn runs a view or panel of an extension. One that fails shows why, and the rest of the page stays.
+      function drawn(e, kind, id, title) {
+        const shell = (...kids) =>
+          kind === "views" ? h("main", { class: "wrap", id: "main", tabindex: -1 }, h("h1", null, title), ...kids) : section(title, "", ...kids);
+        const broken = (why) => shell(h("p", { class: "notice" }, `The ${e.name} extension does not work: ${why}.`));
+        if (!e.bundled) return shell(frameOf(e, kind === "views" ? "view" : "panel", id, title));
+        if (ext.failed[e.name]) return broken(ext.failed[e.name]);
+        const made = ext.made[e.name];
+        if (!made) {
+          wantScript(e.name);
+          return shell(skeleton(3));
+        }
+        if (!made[kind]?.[id]) return broken(`it has no ${title} to show`);
+        try {
+          const out = made[kind][id]();
+          return kind === "views" ? out : shell(out);
+        } catch (err) {
+          return broken(String(err?.message || err));
+        }
+      }
+      // frameOf is the page of a third-party extension. Its frame has an origin of its own and
+      // may run scripts, and nothing else: it cannot read this page or make this page's requests.
+      function frameOf(e, kind, id, title) {
+        const key = e.name + ":" + id;
+        return h("iframe", {
+          key,
+          class: "ext-frame",
+          sandbox: "allow-scripts",
+          referrerpolicy: "no-referrer",
+          title,
+          "data-ext": e.name,
+          "data-frame": key,
+          style: `height: ${ext.heights[key] || 160}px`,
+          src: `ext/${encodeURIComponent(e.name)}/frame?${kind}=${encodeURIComponent(id)}`,
+        });
+      }
+      // A frame asks for its own backend through this page. Which extension it is comes from
+      // the window that sent the message, never from what the message says.
+      const framePath = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\?[A-Za-z0-9_.~&=%+-]*)?$/;
+      addEventListener("message", async (event) => {
+        const m = event.data;
+        const frame = [...document.querySelectorAll("iframe[data-ext]")].find((f) => f.contentWindow === event.source);
+        if (!frame || !m || m.rlock !== 1) return;
+        const name = frame.dataset.ext;
+        if (typeof m.height === "number") {
+          ext.heights[frame.dataset.frame] = Math.min(Math.max(Math.round(m.height), 40), 6000);
+          frame.style.height = ext.heights[frame.dataset.frame] + "px";
+          return;
+        }
+        const answer = (more) => event.source.postMessage({ rlock: 1, id: m.id, ...more }, "*");
+        if (!["GET", "POST"].includes(m.method) || typeof m.path !== "string" || !framePath.test(m.path))
+          return answer({ ok: false, error: "a path is words with / between them, and a method is GET or POST" });
+        const path = "ext/" + name + "/" + m.path;
+        try {
+          answer({ ok: true, data: m.method === "GET" ? (await get(path)).data : await post(path, m.body ?? null) });
+        } catch (err) {
+          answer({ ok: false, error: said(err) || LATE });
+        }
+      });
+      setInterval(() => {
+        if (document.hidden) return;
+        for (const frame of document.querySelectorAll("iframe[data-ext]")) frame.contentWindow?.postMessage({ rlock: 1, refresh: true }, "*");
+      }, 5 * SECOND);
+      function panelsOn(view) {
+        const panels = ext.shown.flatMap((e) => e.panels.filter((p) => p.on === view).map((p) => drawn(e, "panels", p.id, p.title)));
+        return panels.length ? [h("div", { class: "wrap" }, panels)] : [];
+      }
+      async function loadExtensions() {
+        if (loadExtensions.busy || asleep(loadExtensions)) return;
+        loadExtensions.busy = true;
+        loadExtensions.at = Date.now();
+        try {
+          const shown = (await get("extensions")).data;
+          for (const view in ext.owner)
+            if (!shown.some((e) => e.name === ext.owner[view] && e.views.some((v) => v.id === view))) {
+              delete VIEWS[view];
+              delete PAGES[view];
+              delete ext.owner[view];
+            }
+          for (const e of shown)
+            for (const v of e.views) {
+              if (PAGES[v.id] && ext.owner[v.id] !== e.name) continue;
+              ext.owner[v.id] = e.name;
+              VIEWS[v.id] = v.label;
+              PAGES[v.id] = () => drawn(e, "views", v.id, v.label);
+            }
+          ext.shown = shown;
+          // A link to a view of an extension only counts once the extension is known.
+          url = read();
+        } catch {}
+        loadExtensions.busy = false;
+        render();
+      }
+
       function render(onlyBar) {
         const live = liveJobs();
         noteQuiet(live);
@@ -5855,7 +6016,7 @@
         const fold = closing && rollUp(key);
         const focus = document.activeElement;
         const row = focus?.closest("[data-flip]")?.dataset.flip;
-        patch(view, [PAGES[url.view](live, issues)].flat());
+        patch(view, [PAGES[url.view](live, issues), panelsOn(url.view)].flat());
         draw();
         if (focus !== document.activeElement && focus !== document.body)
           (focus?.isConnected ? focus : elementOf(row)?.querySelector("button"))?.focus({ preventScroll: true });
@@ -5876,10 +6037,24 @@
       }
       const keepPlace = () => history.replaceState({ y: scrollY }, "");
 
+      // The half of the login that this page keeps. The other half is a cookie that no script can read.
+      // Without a login any value passes.
+      function pageKey() {
+        try {
+          return localStorage.getItem("rlock-page") || "1";
+        } catch {
+          return "1";
+        }
+      }
+      // A browser that is not signed in any more goes to the page of the login.
+      function signedOut(answer) {
+        if (answer.status === 401 && answer.headers.get("X-Rlock-Login")) location.replace("login");
+      }
       async function get(path, limit = 10 * SECOND) {
         const signal = AbortSignal.timeout(limit);
         try {
-          const answer = await fetch("api/" + path, { signal });
+          const answer = await fetch("api/" + path, { signal, headers: { "X-Rlock-Page": pageKey() } });
+          signedOut(answer);
           if (!answer.ok) throw new Error((await answer.text()).trim() || answer.statusText);
           return { data: await answer.json(), from: answer.headers.get("X-Rlock-Local") };
         } catch (err) {
@@ -5893,6 +6068,24 @@
           if (err.late) return get(path, 30 * SECOND);
           throw err;
         });
+      async function post(path, body) {
+        const signal = AbortSignal.timeout(MINUTE);
+        try {
+          const answer = await fetch("api/" + path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Rlock-Page": pageKey() },
+            body: JSON.stringify(body),
+            signal,
+          });
+          signedOut(answer);
+          if (!answer.ok) throw new Error((await answer.text()).trim() || answer.statusText);
+          return await answer.json();
+        } catch (err) {
+          err.late = signal.aborted;
+          err.unreached = err instanceof TypeError;
+          throw err;
+        }
+      }
 
       const LATE = "rlock did not answer in time.";
       const said = (err) => (err.late || err.unreached ? "" : err instanceof TypeError ? `This page cannot show the answer: ${err.message}.` : `rlock says: ${err.message}.`);
@@ -6008,6 +6201,16 @@
         loadSets.busy = false;
         render(url.view !== "datasets");
       }
+      async function loadFeatures() {
+        if (loadFeatures.busy || asleep(loadFeatures)) return;
+        loadFeatures.busy = true;
+        loadFeatures.at = Date.now();
+        try {
+          db.features = (await get("features")).data;
+        } catch {}
+        loadFeatures.busy = false;
+        render(true);
+      }
       async function loadRuns(full = false) {
         if (loadRuns.busy) {
           if (full === true) loadRuns.again = true;
@@ -6059,6 +6262,8 @@
         loadMac();
         loadPC();
         loadSets();
+        loadFeatures();
+        loadExtensions();
         loadRuns();
       }
 
@@ -6122,6 +6327,8 @@
       setInterval(loadMac, 3 * SECOND);
       setInterval(loadPC, 3 * SECOND);
       setInterval(loadSets, MINUTE);
+      setInterval(loadFeatures, MINUTE);
+      setInterval(loadExtensions, MINUTE);
       setInterval(loadEC2, 5 * SECOND);
       setInterval(() => document.hidden || loadRuns(), 5 * SECOND);
       setInterval(tick, SECOND);

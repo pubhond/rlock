@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/download/queue"
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/remote"
 )
@@ -25,13 +26,13 @@ func TestDownloadsTakeTurns(t *testing.T) {
 	var mu sync.Mutex
 	var order []string
 	run := func(name string, files int, turn time.Duration) int {
-		res, err := lock.Open(root, downloadResource)
+		res, err := lock.Open(root, queue.Resource)
 		if err != nil {
 			t.Error(err)
 			return -1
 		}
 		res.Poll = 5 * time.Millisecond
-		via := func(ctx context.Context, o downloadOrder, tell func(downloadEvent)) error {
+		via := func(ctx context.Context, o queue.Order, tell func(queue.Event)) error {
 			for _, it := range o.Items {
 				select {
 				case <-ctx.Done():
@@ -41,7 +42,7 @@ func TestDownloadsTakeTurns(t *testing.T) {
 				mu.Lock()
 				order = append(order, name)
 				mu.Unlock()
-				tell(downloadEvent{Result: &download.Result{Name: it.Name}})
+				tell(queue.Event{Result: &download.Result{Name: it.Name}})
 			}
 			return nil
 		}
@@ -49,7 +50,7 @@ func TestDownloadsTakeTurns(t *testing.T) {
 		for i := range items {
 			items[i].Name = fmt.Sprint(i)
 		}
-		return turns{res: res, me: lock.Info{Project: "p", PID: os.Getpid()}, turn: turn, via: via}.run(t.Context(), downloadOrder{Items: items})
+		return queue.Turns{Res: res, Me: lock.Info{Project: "p", PID: os.Getpid()}, Turn: turn, Via: via}.Run(t.Context(), queue.Order{Items: items})
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -70,16 +71,16 @@ func TestDownloadsTakeTurns(t *testing.T) {
 
 func TestDownloadsReportFailures(t *testing.T) {
 	t.Parallel()
-	res, err := lock.Open(t.TempDir(), downloadResource)
+	res, err := lock.Open(t.TempDir(), queue.Resource)
 	if err != nil {
 		t.Fatal(err)
 	}
-	via := func(_ context.Context, o downloadOrder, tell func(downloadEvent)) error {
-		tell(downloadEvent{Result: &download.Result{Name: "a", Error: "404"}})
-		tell(downloadEvent{Result: &download.Result{Name: "b"}})
+	via := func(_ context.Context, o queue.Order, tell func(queue.Event)) error {
+		tell(queue.Event{Result: &download.Result{Name: "a", Error: "404"}})
+		tell(queue.Event{Result: &download.Result{Name: "b"}})
 		return nil
 	}
-	code := turns{res: res, me: lock.Info{Project: "p", PID: os.Getpid()}, turn: time.Minute, via: via}.run(t.Context(), downloadOrder{Items: []download.Item{{Name: "a"}, {Name: "b"}}})
+	code := queue.Turns{Res: res, Me: lock.Info{Project: "p", PID: os.Getpid()}, Turn: time.Minute, Via: via}.Run(t.Context(), queue.Order{Items: []download.Item{{Name: "a"}, {Name: "b"}}})
 	if code != 1 {
 		t.Errorf("exit code %d, want 1", code)
 	}
@@ -89,7 +90,7 @@ func TestDownloadsReportFailures(t *testing.T) {
 func droppedDownload(t *testing.T, root string, log func(string), away func(context.Context, *lock.Resource) bool) int {
 	res := openDownloads(t, root)
 	dropped := false
-	via := func(ctx context.Context, o downloadOrder, tell func(downloadEvent)) error {
+	via := func(ctx context.Context, o queue.Order, tell func(queue.Event)) error {
 		for _, it := range o.Items {
 			if it.Name == "1" && !dropped {
 				dropped = true
@@ -99,26 +100,26 @@ func droppedDownload(t *testing.T, root string, log func(string), away func(cont
 				return ctx.Err()
 			}
 			log("dropped " + it.Name)
-			tell(downloadEvent{Result: &download.Result{Name: it.Name}})
+			tell(queue.Event{Result: &download.Result{Name: it.Name}})
 		}
 		return nil
 	}
 	await := func(ctx context.Context) bool { return away(ctx, res) }
 	items := []download.Item{{Name: "0"}, {Name: "1"}, {Name: "2"}}
-	return turns{res: res, me: lock.Info{Project: "p", PID: os.Getpid()}, turn: time.Minute, via: via, host: "pc", await: await}.run(t.Context(), downloadOrder{Items: items})
+	return queue.Turns{Res: res, Me: lock.Info{Project: "p", PID: os.Getpid()}, Turn: time.Minute, Via: via, Host: "pc", Await: await}.Run(t.Context(), queue.Order{Items: items})
 }
 
 func otherDownload(t *testing.T, root string, log func(string)) int {
-	via := func(_ context.Context, _ downloadOrder, tell func(downloadEvent)) error {
+	via := func(_ context.Context, _ queue.Order, tell func(queue.Event)) error {
 		log("other")
-		tell(downloadEvent{Result: &download.Result{Name: "a"}})
+		tell(queue.Event{Result: &download.Result{Name: "a"}})
 		return nil
 	}
-	return turns{res: openDownloads(t, root), me: lock.Info{Project: "p", PID: os.Getpid()}, turn: time.Minute, via: via}.run(t.Context(), downloadOrder{Items: []download.Item{{Name: "a"}}})
+	return queue.Turns{Res: openDownloads(t, root), Me: lock.Info{Project: "p", PID: os.Getpid()}, Turn: time.Minute, Via: via}.Run(t.Context(), queue.Order{Items: []download.Item{{Name: "a"}}})
 }
 
 func openDownloads(t *testing.T, root string) *lock.Resource {
-	res, err := lock.Open(root, downloadResource)
+	res, err := lock.Open(root, queue.Resource)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func TestLibraryHitNeedsTheFileAskedFor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			item := download.Item{URL: "https://a.example/x.bin" + tc.query, Name: "x.bin", SHA256: tc.sum, Size: tc.size}
-			order := downloadOrder{Dataset: &remote.Dataset{Name: "second", About: "a", Licence: "CC0"}, Items: []download.Item{item}}
+			order := queue.Order{Dataset: &remote.Dataset{Name: "second", About: "a", Licence: "CC0"}, Items: []download.Item{item}}
 			_, placed, there, err := placeDownloads(home, order)
 			if err != nil {
 				t.Fatal(err)
@@ -265,8 +266,8 @@ func TestReceiveStaysInTheCache(t *testing.T) {
 		"a folder below the link": {to: "data/set/more", fail: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			order := downloadOrder{To: tc.to, Parallel: 1, Project: "p", Items: []download.Item{{URL: server.URL + "/a.bin", Name: "a.bin"}}}
-			err := receive(t.Context(), home, order, func(downloadEvent) {})
+			order := queue.Order{To: tc.to, Parallel: 1, Project: "p", Items: []download.Item{{URL: server.URL + "/a.bin", Name: "a.bin"}}}
+			err := receive(t.Context(), home, order, func(queue.Event) {})
 			if (err != nil) != tc.fail {
 				t.Errorf("receive = %v, want an error: %v", err, tc.fail)
 			}

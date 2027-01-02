@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/paths"
 	"github.com/pubhond/rlock/remote"
 )
 
@@ -39,7 +41,7 @@ func currentSetup() setup {
 		several: cfg.Jobs > 1,
 		mac:     runtime.GOOS == "darwin",
 
-		downloadsDir: cfg.DownloadsDir != "",
+		downloadsDir: cmp.Or(cfg.DownloadsDir, cfg.Paths.Data[paths.Downloads].Dir) != "",
 	}
 }
 

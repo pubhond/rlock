@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -16,42 +15,13 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
-	"time"
 
 	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/download/queue"
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/match"
 	"github.com/pubhond/rlock/remote"
 )
-
-const (
-	downloadResource = remote.DownloadQueue
-	downloadTurn     = 15 * time.Minute
-	downloadBeat     = 10 * time.Second
-	downloadSilence  = 90 * time.Second
-	progressEvery    = time.Minute
-)
-
-// downloadOrder is what the receiving side reads from stdin.
-type downloadOrder struct {
-	Project  string          `json:"project"`
-	To       string          `json:"to"`
-	Rate     int64           `json:"rate"`
-	Parallel int             `json:"parallel"`
-	Items    []download.Item `json:"items"`
-	Dataset  *remote.Dataset `json:"dataset,omitempty"`
-	Failed   bool            `json:"failed,omitempty"` // a file failed in an earlier turn
-
-	within string
-}
-
-// downloadEvent is a line that the receiving side writes to stdout.
-type downloadEvent struct {
-	Result   *download.Result `json:"result,omitempty"`
-	Received int64            `json:"received,omitempty"`
-	Error    string           `json:"error,omitempty"`
-	End      bool             `json:"end,omitempty"`
-}
 
 func downloadCmd(args []string) int {
 	fs := flag.NewFlagSet("download", flag.ContinueOnError)
@@ -88,7 +58,7 @@ func downloadCmd(args []string) int {
 	case *dataset != "" && !on.Datasets:
 		return fail(offError("datasets are", "datasets"))
 	}
-	order := downloadOrder{To: *to, Parallel: *parallel}
+	order := queue.Order{To: *to, Parallel: *parallel}
 	if order.Rate, err = download.ParseRate(cmp.Or(*rate, cfg.DownloadRate)); err != nil {
 		return fail(err)
 	}
@@ -125,7 +95,7 @@ func downloadCmd(args []string) int {
 	if *dataset != "" {
 		order.Dataset = &remote.Dataset{Name: *dataset, About: *about, Licence: licence, AddedBy: strings.TrimSuffix(id.Project+" "+id.Worktree, " ")}
 	}
-	var via func(context.Context, downloadOrder, func(downloadEvent)) error = downloadHere
+	var via func(context.Context, queue.Order, func(queue.Event)) error = downloadHere
 	var host string
 	var await func(context.Context) bool
 	var place string
@@ -143,16 +113,16 @@ func downloadCmd(args []string) int {
 			place = "the downloads folder of " + d.Host()
 		}
 	case *dataset != "":
-		via = func(ctx context.Context, o downloadOrder, tell func(downloadEvent)) error {
+		via = func(ctx context.Context, o queue.Order, tell func(queue.Event)) error {
 			return receive(ctx, home, o, tell)
 		}
 		place = filepath.Join(library.Dir, *dataset)
 	case *to == "":
-		if cfg.DownloadsDir == "" {
-			return fail(fmt.Errorf("-to needs a folder, or set downloads_dir in %s", match.GlobalPath()))
-		}
-		if order.To, err = defaultFolder(home, cfg.DownloadsDir, id.Project); err != nil {
+		if order.To, err = defaultFolder(home, id.Project); err != nil {
 			return fail(err)
+		}
+		if order.To == "" {
+			return fail(fmt.Errorf("-to needs a folder, or set downloads_dir in %s", match.GlobalPath()))
 		}
 		place = order.To
 		fmt.Fprintln(os.Stderr, "[rlock] saving to", place)
@@ -160,12 +130,12 @@ func downloadCmd(args []string) int {
 		if order.To, err = filepath.Abs(*to); err != nil {
 			return fail(err)
 		}
-		if order.within, err = remote.CacheOf(home, order.To); err != nil {
+		if order.Within, err = remote.CacheOf(home, order.To); err != nil {
 			return fail(err)
 		}
 		place = order.To
 	}
-	res, err := lock.Open(lock.DefaultRoot(), downloadResource)
+	res, err := lock.Open(lock.DefaultRoot(), queue.Resource)
 	if err != nil {
 		return fail(err)
 	}
@@ -175,8 +145,8 @@ func downloadCmd(args []string) int {
 	if len(order.Items) == 1 {
 		what = fmt.Sprintf("download %s to %s", order.Items[0].Name, place)
 	}
-	t := turns{res: res, me: lock.Info{Project: id.Project, Worktree: id.Worktree, Cwd: cwd, Command: what, PID: os.Getpid()}, turn: downloadTurn, via: via, host: host, await: await}
-	return t.run(ctx, order)
+	t := queue.Turns{Res: res, Me: lock.Info{Project: id.Project, Worktree: id.Worktree, Cwd: cwd, Command: what, PID: os.Getpid()}, Turn: queue.Turn, Via: via, Host: host, Await: await}
+	return t.Run(ctx, order)
 }
 
 func downloadItems(list, sum string, urls []string) ([]download.Item, error) {
@@ -209,269 +179,43 @@ func downloadItems(list, sum string, urls []string) ([]download.Item, error) {
 	return items, download.Check(items)
 }
 
-// turns downloads in turns with everything else that uses the internet line.
-type turns struct {
-	res  *lock.Resource
-	me   lock.Info
-	turn time.Duration
-	via  func(context.Context, downloadOrder, func(downloadEvent)) error
-
-	// Only for downloads on another machine: its name, and how to wait until it answers again.
-	host  string
-	await func(context.Context) bool
-}
-
-func (t turns) run(ctx context.Context, order downloadOrder) int {
-	total, failed := len(order.Items), []download.Result{}
-	had, bytes := 0, int64(0)
-	for len(order.Items) > 0 {
-		lease, err := t.wait(ctx)
-		if err != nil {
-			return t.interrupted(len(order.Items))
-		}
-		mine, yield := context.WithCancel(ctx)
-		go t.yieldAfter(mine, t.turn, yield)
-		ended := map[string]bool{}
-		started, printed, received := time.Now(), time.Now(), int64(0)
-		fmt.Fprintf(os.Stderr, "[rlock] downloading, %d of %d files to go.\n", len(order.Items), total)
-		tell := func(e downloadEvent) {
-			received = max(received, e.Received)
-			if r := e.Result; r != nil {
-				ended[r.Name] = true
-				switch {
-				case r.Error != "":
-					failed = append(failed, *r)
-					fmt.Fprintf(os.Stderr, "[rlock] FAILED %s: %s\n", r.Name, r.Error)
-				case r.Had:
-					had++
-					if r.Note != "" {
-						fmt.Fprintf(os.Stderr, "[rlock] not downloaded again: %s is %s\n", r.Name, r.Note)
-					}
-				default:
-					bytes += r.Size
-					if total <= 20 {
-						fmt.Fprintf(os.Stderr, "[rlock] complete: %s, %s, sha256 %s\n", r.Name, download.Bytes(r.Size), r.SHA256)
-					}
-				}
-			}
-			if time.Since(printed) >= progressEvery {
-				printed = time.Now()
-				fmt.Fprintf(os.Stderr, "[rlock] %d of %d files to go, %s in this turn (%s/s).\n", len(order.Items)-len(ended), total, download.Bytes(received), download.Bytes(int64(float64(received)/time.Since(started).Seconds())))
-			}
-		}
-		// When the connection drops, the other side stops and this side starts it again.
-		lost := false
-		for again := true; again; {
-			err = t.via(mine, order, tell)
-			order.Failed = len(failed) > 0
-			order.Items = slices.DeleteFunc(slices.Clone(order.Items), func(i download.Item) bool { return ended[i.Name] })
-			clear(ended)
-			lost = mine.Err() == nil && len(order.Items) > 0 && remote.ConnectionLost(err)
-			again = lost && t.reconnect(mine, yield)
-		}
-		gaveWay := mine.Err() != nil
-		yield()
-		lease.Release()
-		if gaveWay && ctx.Err() == nil && len(order.Items) > 0 {
-			fmt.Fprintln(os.Stderr, "[rlock] letting another download go first. This one continues where it stopped.")
-			gaveWay = !lost || t.await(ctx)
-		}
-		switch {
-		case ctx.Err() != nil:
-			return t.interrupted(len(order.Items))
-		case err != nil && !gaveWay && len(order.Items) > 0:
-			fmt.Fprintf(os.Stderr, "[rlock] stopped with %d files to go: %v. Run the same command again to continue.\n", len(order.Items), err)
-			return 1
-		}
-	}
-	fmt.Fprintf(os.Stderr, "[rlock] %d of %d files complete (%d were there already, %s downloaded), %d failed.\n", total-len(failed), total, had, download.Bytes(bytes), len(failed))
-	if len(failed) > 0 {
-		return 1
-	}
-	return 0
-}
-
-func (t turns) interrupted(left int) int {
-	fmt.Fprintf(os.Stderr, "[rlock] interrupted with %d files to go. Run the same command again to continue.\n", left)
-	return exitSignal
-}
-
-func (t turns) wait(ctx context.Context) (*lock.Lease, error) {
-	last, printed := -1, time.Time{}
-	return t.res.Acquire(ctx, t.me, func(w lock.Wait) {
-		if w.Position == last && time.Since(printed) < 10*repeatEvery {
-			return
-		}
-		last, printed = w.Position, time.Now()
-		if w.Holder != nil {
-			fmt.Fprintf(os.Stderr, "[rlock] waiting for the internet line, #%d in the queue. Now: %s. This starts by itself, so do not download it another way.\n", w.Position+1, w.Holder.Label())
-		}
-	})
-}
-
-// reconnect keeps the turn until the machine answers again, unless another download waits.
-func (t turns) reconnect(mine context.Context, yield func()) bool {
-	fmt.Fprintf(os.Stderr, "[rlock] lost the connection to %s, trying to reconnect. The download continues where it stopped.\n", t.host)
-	away, back := context.WithCancel(mine)
-	defer back()
-	go t.yieldAfter(away, 0, yield)
-	return t.await(mine)
-}
-
-// yieldAfter ends the turn once it lasted this long and another download waits.
-func (t turns) yieldAfter(ctx context.Context, turn time.Duration, yield func()) {
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(turn):
-	}
-	for len(t.res.State().Queue) == 0 {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(t.res.Poll * 8):
-		}
-	}
-	yield()
-}
-
-func downloadHere(ctx context.Context, order downloadOrder, tell func(downloadEvent)) error {
+func downloadHere(ctx context.Context, order queue.Order, tell func(queue.Event)) error {
 	f := download.New(order.To, order.Rate, order.Parallel)
-	f.Within = order.within
-	events, done := make(chan downloadEvent), make(chan error, 1)
-	go func() {
-		done <- f.Run(ctx, order.Items, func(r download.Result) { events <- downloadEvent{Result: &r, Received: f.Received()} })
-		close(events)
-	}()
-	tick := time.NewTicker(downloadBeat)
-	defer tick.Stop()
-	for {
-		select {
-		case e, ok := <-events:
-			if !ok {
-				return <-done
-			}
-			tell(e)
-		case <-tick.C:
-			tell(downloadEvent{Received: f.Received()})
-		}
-	}
+	f.Within = order.Within
+	return queue.Follow(f, func(report func(download.Result)) error { return f.Run(ctx, order.Items, report) }, tell)
 }
 
 // downloadThere downloads on the PC while this side holds the turn.
-func downloadThere(d remote.Downloader) func(context.Context, downloadOrder, func(downloadEvent)) error {
-	return func(ctx context.Context, order downloadOrder, tell func(downloadEvent)) error {
-		return orderDownloads(ctx, d, order, tell)
+func downloadThere(d remote.Downloader) func(context.Context, queue.Order, func(queue.Event)) error {
+	return func(ctx context.Context, order queue.Order, tell func(queue.Event)) error {
+		return queue.Send(d.Command(ctx), order, tell)
 	}
 }
 
-func orderDownloads(ctx context.Context, d remote.Downloader, order downloadOrder, tell func(downloadEvent)) error {
-	cmd := d.Command(ctx)
-	cmd.Stderr = os.Stderr
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	stopped := make(chan struct{})
-	defer close(stopped)
-	go func() {
-		defer in.Close()
-		if json.NewEncoder(in).Encode(order) != nil {
-			return
-		}
-		tick := time.NewTicker(downloadBeat)
-		defer tick.Stop()
-		for {
-			select {
-			case <-stopped:
-				return
-			case <-tick.C:
-				if _, err := in.Write([]byte{'\n'}); err != nil {
-					return
-				}
-			}
-		}
-	}()
-	var last downloadEvent
-	for lines := json.NewDecoder(out); ; {
-		var e downloadEvent
-		if lines.Decode(&e) != nil {
-			break
-		}
-		last = e
-		tell(e)
-	}
-	err = cmd.Wait()
-	switch {
-	case last.Error != "":
-		return errors.New(last.Error)
-	case last.End:
-		return nil
-	case err == nil:
-		return errors.New("the other side stopped without a result")
-	}
-	return err
-}
-
-// serveDownloads is the side that receives the files. It stops when the caller goes silent.
+// serveDownloads is the side that receives the files.
 func serveDownloads(in io.Reader, out io.Writer) int {
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	lines, tell := bufio.NewReader(in), json.NewEncoder(out)
-	var order downloadOrder
-	line, err := lines.ReadBytes('\n')
-	if err == nil {
-		err = json.Unmarshal(line, &order)
-	}
-	home, homeErr := os.UserHomeDir()
-	if err = errors.Join(err, homeErr, download.Check(order.Items)); err != nil {
-		tell.Encode(downloadEvent{Error: err.Error()})
-		return 1
-	}
-	silent := time.AfterFunc(downloadSilence, stop)
-	go func() {
-		defer stop()
-		for {
-			if _, err := lines.ReadByte(); err != nil {
-				return
-			}
-			silent.Reset(downloadSilence)
+	return queue.Serve(in, out, func(ctx context.Context, home string, order queue.Order, tell func(queue.Event)) error {
+		if err := download.Check(order.Items); err != nil {
+			return err
 		}
-	}()
-	err = receive(ctx, home, order, func(e downloadEvent) {
-		if tell.Encode(e) != nil {
-			stop()
-		}
+		return receive(ctx, home, order, tell)
 	})
-	if err != nil {
-		tell.Encode(downloadEvent{Error: err.Error()})
-		return 1
-	}
-	tell.Encode(downloadEvent{End: true})
-	return 0
 }
 
 // receive puts the files of an order on this machine.
-func receive(ctx context.Context, home string, order downloadOrder, tell func(downloadEvent)) error {
+func receive(ctx context.Context, home string, order queue.Order, tell func(queue.Event)) error {
 	lib, order, there, err := placeDownloads(home, order)
 	if err != nil {
 		return err
 	}
 	for _, r := range there {
-		tell(downloadEvent{Result: &r})
+		tell(queue.Event{Result: &r})
 	}
 	if len(order.Items) == 0 {
 		return nil
 	}
 	failed := order.Failed
-	err = downloadHere(ctx, order, func(e downloadEvent) {
+	err = downloadHere(ctx, order, func(e queue.Event) {
 		failed = failed || e.Result != nil && e.Result.Error != ""
 		tell(e)
 	})
@@ -481,10 +225,11 @@ func receive(ctx context.Context, home string, order downloadOrder, tell func(do
 	return err
 }
 
-// defaultFolder is where a download without -to goes: a folder of the project in downloads_dir.
-func defaultFolder(home, setting, project string) (string, error) {
-	dir, err := remote.Folder(home, "downloads_dir", setting)
-	if err != nil {
+// defaultFolder is where a download without -to goes: a folder of the project
+// in the folder with the name downloads. It is empty when no setting names one.
+func defaultFolder(home, project string) (string, error) {
+	dir, err := remote.DownloadsFolder(home)
+	if err != nil || dir == "" {
 		return "", err
 	}
 	// A project name that is no plain folder name could lead outside downloads_dir.
@@ -496,7 +241,7 @@ func defaultFolder(home, setting, project string) (string, error) {
 
 // placeDownloads decides where the files go. What the dataset library has
 // already is not downloaded into it again.
-func placeDownloads(home string, order downloadOrder) (remote.Library, downloadOrder, []download.Result, error) {
+func placeDownloads(home string, order queue.Order) (remote.Library, queue.Order, []download.Result, error) {
 	lib, libErr := remote.OpenLibrary(home)
 	known := map[string][]download.Record{}
 	if libErr == nil {
@@ -528,11 +273,14 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 		var to string
 		switch {
 		case order.To != "":
-			order.within, to, err = remote.CacheFolder(home, order.Project, order.To)
-		case cfg.DownloadsDir == "":
-			err = fmt.Errorf("-to needs a folder, or downloads_dir in %s on the machine that downloads", match.GlobalPath())
+			order.Within, to, err = remote.CacheFolder(home, order.Project, order.To)
 		default:
-			if to, err = defaultFolder(home, cfg.DownloadsDir, order.Project); err == nil {
+			to, err = defaultFolder(home, order.Project)
+			switch {
+			case err != nil:
+			case to == "":
+				err = fmt.Errorf("-to needs a folder, or downloads_dir in %s on the machine that downloads", match.GlobalPath())
+			default:
 				fmt.Fprintln(os.Stderr, "[rlock] saving to", to)
 			}
 		}

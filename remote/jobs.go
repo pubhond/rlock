@@ -119,14 +119,8 @@ func (c *jobCommand) plan(id string) (Plan, error) {
 			return Plan{}, err
 		}
 	}
-	var cfg struct {
-		Host       string `json:"host"`
-		UserBinary bool   `json:"user_binary"`
-	}
-	if err := readJSON(c.config, &cfg); err != nil {
-		return Plan{}, err
-	}
-	if err := checkHost(cfg.Host); err != nil {
+	cfg, err := loadConfig(c.config)
+	if err != nil {
 		return Plan{}, err
 	}
 	return Plan{Host: cfg.Host, UserBinary: cfg.UserBinary}, nil

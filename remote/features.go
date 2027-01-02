@@ -2,19 +2,23 @@ package remote
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/match"
+	"github.com/pubhond/rlock/paths"
 )
 
 // Enabled says which optional parts of rlock are on.
 type Enabled struct {
-	Downloads, Datasets, Containers, GPU, Detach bool
+	Downloads  bool `json:"downloads"`
+	Datasets   bool `json:"datasets"`
+	Containers bool `json:"containers"`
+	GPU        bool `json:"gpu"`
+	Detach     bool `json:"detach"`
+	Catalog    bool `json:"catalog"`
 }
 
 // Features reads "features" from the global config. A machine with a worker.json
@@ -32,7 +36,7 @@ func features(home string, cfg match.Config) Enabled {
 		// A broken worker.json is reported by the command that needs it.
 		settings, _ := workerSettings(home, "")
 		jobs = settings != nil
-		datasets = jobs && cmp.Or(settings[datasetsSetting], cfg.DatasetsDir) != ""
+		datasets = jobs && cmp.Or(settings[datasetsSetting], cfg.DatasetsDir, cfg.Paths.Data[paths.Datasets].Dir) != ""
 	}
 	on := func(set *bool, served bool) bool { return *cmp.Or(set, &served) }
 	f := cfg.Features
@@ -42,6 +46,7 @@ func features(home string, cfg match.Config) Enabled {
 		Containers: on(f.Containers, jobs),
 		GPU:        on(f.GPU, jobs),
 		Detach:     on(f.Detach, jobs),
+		Catalog:    cfg.ExtensionOn("catalog"),
 	}
 }
 
@@ -49,22 +54,6 @@ func features(home string, cfg match.Config) Enabled {
 func machineConfig(home string) (match.Config, error) {
 	path := cmp.Or(os.Getenv("RLOCK_CONFIG"), filepath.Join(home, ".config", "rlock", "config.json"))
 	return match.Load(path, "")
-}
-
-// Folder reads a folder setting. The folder has to exist: one inside a drive
-// that is not mounted is then not made on the disk below it.
-func Folder(home, setting, value string) (string, error) {
-	dir := value
-	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
-		dir = filepath.Join(home, rest)
-	}
-	if !filepath.IsAbs(dir) {
-		return "", fmt.Errorf("%s needs a full path or one that starts with ~/, not %q", setting, value)
-	}
-	if !isDir(dir) {
-		return "", fmt.Errorf("the folder %s from %s is not there", dir, setting)
-	}
-	return dir, nil
 }
 
 // IsWorker tells whether this machine has a worker.json, so it runs jobs for others.

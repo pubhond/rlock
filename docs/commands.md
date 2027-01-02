@@ -12,6 +12,7 @@ rlock history [-n 20] [-json]                               most recent recorded
 rlock draw [-o file]                                        3D plots of what the jobs of the biggest projects cost
 rlock logs [pid]                                            follow the output of running jobs
 rlock dashboard [-addr 127.0.0.1:7373]                      serve the history dashboard
+rlock dashboard link [-new]                                 print the link that signs a browser in
 rlock service install|uninstall|status [-addr ...]          run the dashboard at login (macOS launchd)
 rlock init [-f] [dir]                                       write .rlock.json for a project
 rlock hook                                                  what the Claude Code or Codex hook runs

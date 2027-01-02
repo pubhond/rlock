@@ -1,0 +1,56 @@
+{
+  "id": "openai-community/gpt2",
+  "sha": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+  "tags": [
+    "transformers",
+    "pytorch",
+    "tf",
+    "jax",
+    "tflite",
+    "rust",
+    "onnx",
+    "safetensors",
+    "gpt2",
+    "text-generation",
+    "exbert",
+    "en",
+    "doi:10.57967/hf/0039",
+    "license:mit",
+    "text-generation-inference",
+    "endpoints_compatible",
+    "region:us"
+  ],
+  "cardData": {
+    "license": "mit",
+    "tags": [
+      "exbert"
+    ]
+  },
+  "siblings": [
+    {
+      "rfilename": "64.tflite",
+      "blobId": "ea581de86d796a5029e515ea575b9665782cc9d3",
+      "size": 495791932,
+      "lfs": {
+        "sha256": "cfcd510b239d90b71ee87d4e57a5a8c2d55b2a941e5d9fe5852298268ddbe61b",
+        "size": 495791932,
+        "pointerSize": 134
+      }
+    },
+    {
+      "rfilename": "config.json",
+      "blobId": "10c66461e4c109db5a2196bff4bb59be30396ed8",
+      "size": 665
+    },
+    {
+      "rfilename": "model.safetensors",
+      "blobId": "44b36d6e32d13c8fb28b0feab0ac8bfefa7efeda",
+      "size": 548105171,
+      "lfs": {
+        "sha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707",
+        "size": 548105171,
+        "pointerSize": 134
+      }
+    }
+  ]
+}

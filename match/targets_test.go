@@ -16,6 +16,7 @@ func TestHasPC(t *testing.T) {
 	}{
 		"no file":               {"", false},
 		"a PC":                  {`{"host":"my-pc","projects":{}}`, true},
+		"a list of hosts":       {`{"hosts":["my-pc"],"projects":{}}`, true},
 		"only projects":         {`{"projects":{"/code/app":{}}}`, false},
 		"a file to be repaired": {`{"host":`, true},
 	} {
