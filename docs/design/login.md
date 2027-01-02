@@ -15,7 +15,7 @@ What it cannot do, and does not claim: keep out a program that runs as the same 
 
 **One key for one dashboard.** 32 random bytes in `dashboard.key` beside the global `config.json`, mode `0600`. It is beside the config and not in the state folder, because the state folder is the one that may be shared, such as between containers that use one queue. A key file that others can read is refused, as SSH does with a private key.
 
-**A link signs in.** `rlock dashboard link` prints `http://127.0.0.1:7373/login#key=...`. The key is after the `#`: a browser sends that part to no server, so it is in no log of a proxy and in no `Referer`. The page of the login takes it out of the address bar and the history, and sends it once in the body of a `POST`. `rlock dashboard` prints the link itself only to a terminal. To a log it prints the command, so that the key is never in a log.
+**A link signs in.** `rlock dashboard link` prints `http://127.0.0.1:7373/login#key=...`. The key is after the `#`: a browser sends that part to no server, so it is in no log of a proxy and in no `Referer`. The page of the login takes it out of the address bar, replaces the entry in the history, and sends it once in the body of a `POST`. `rlock dashboard` prints the link itself only to a terminal. Otherwise it prints the command, so that the key is in no log, unless the terminal itself is recorded, as with `docker run -t`.
 
 **The browser gets two values, both made from the key with HMAC, and never the key.**
 
@@ -24,7 +24,7 @@ What it cannot do, and does not claim: keep out a program that runs as the same 
 
 Every request for data or for a change needs both. The page itself, the script of a bundled extension and the frame document of a third-party one need the cookie only: a browser loads them by address and cannot add a header, and they hold nothing of the user.
 
-Two values, because cookies have a gap: a browser keeps the cookies of all ports of one host name together. Another server on `127.0.0.1`, which another account can run, is sent the dashboard's cookie when the user opens it. Storage is kept for each port apart. So what such a server can learn is not enough to read or change anything. The cookie's name has the port in it (`rlock_7373`), so that two dashboards on one machine do not take each other's.
+Two values, because cookies have a gap: a browser keeps the cookies of all ports of one host name together. Another server on `127.0.0.1`, which another account can run, is sent the dashboard's cookie when the user opens it. Storage is kept for each port apart. So what such a server is sent is not enough to read or change anything. This holds while the dashboard has its port: it listens on `127.0.0.1` and on `[::1]`, so that nobody else answers for `localhost`. And no other page may show the dashboard in a frame (`frame-ancestors 'self'`), or a server on another port could lay something over it and borrow the user's clicks. The cookie's name has the port in it (`rlock_7373`), so that two dashboards on one machine do not take each other's.
 
 **Replacing the key signs everybody out.** `rlock dashboard link -new`. The dashboard reads the key file at each request, so this needs no restart, and there are no sessions to keep.
 
@@ -32,7 +32,7 @@ Two values, because cookies have a gap: a browser keeps the cookies of all ports
 
 **It stands before everything.** The order is: host name, then the check against other websites, then the login, then the routes. The older checks stay, and a route that is added later is behind the login without anyone thinking of it. A test asks every route without the login.
 
-**A clear page and not a bare refusal.** A browser that opens the dashboard without the login is sent to the page of the login, which names the command. An open dashboard from before the update goes there at its next request.
+**A clear page and not a bare refusal.** A browser that opens the dashboard without the login is sent to the page of the login, which names the command. A refusal of the login carries a header, so that the page goes to the login for that and not because an extension answered 401. A page that was open from before the update has no such code: it shows the sentence with the command as an error until it is loaded again.
 
 ## Rejected
 
@@ -53,5 +53,7 @@ Two values, because cookies have a gap: a browser keeps the cookies of all ports
 - A program that runs as the user gets in.
 - Plain HTTP: on a network the cookie and the key can be read. Behind `dashboard_hosts` the proxy has to add TLS.
 - The link is a key for everyone who has it. There is one key, so one person cannot be signed out alone.
-- Another server on the same host name can replace the cookie, which signs the user out, and can load the empty page with a cookie that it was sent.
+- Another server on the same host name can replace the cookie, which signs the user out. With a cookie that it was sent it can load the page without data and the page code of the extensions that are on.
+- Whoever holds the port while the dashboard is not running is sent the cookie, can read the page key with a script, and can ask the user for the link. `rlock dashboard link -new` ends what they got. A key that is bound to nothing but a file cannot prevent this.
+- A refusal does not say where the key file is or what is wrong with it. `rlock dashboard link` says that to the user.
 - Not tried in a real browser, because none runs where rlock is tested: that the cookie is sent when a sandboxed frame is loaded, and that the key really leaves the history. The requests themselves are tested.

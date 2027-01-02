@@ -26,6 +26,10 @@ const (
 	KeyName    = "dashboard.key"
 	cookieDays = 400
 	signIn     = "Sign in first: run \"rlock dashboard link\" as the user who runs the dashboard, and open the link that it prints."
+	// noKey says nothing of where the key is: whoever is refused need not learn the folders of the user.
+	noKey = "The dashboard cannot use its key file. Run \"rlock dashboard link\" as the user who runs the dashboard: it says what is wrong."
+	// LoginHeader marks a refusal of the login, so that the page can tell it from a 401 of an extension.
+	LoginHeader = "X-Rlock-Login"
 )
 
 //go:embed login.html
@@ -70,7 +74,10 @@ func ReadKey(file string) (string, error) {
 }
 
 // NewKey replaces the key, which signs every browser out.
-func NewKey(file string) (string, error) {
+func NewKey(file string) (string, error) { return write(file, os.Rename) }
+
+// write makes a key and puts it in place with rename, which replaces, or with link, which does not.
+func write(file string, place func(from, to string) error) (string, error) {
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		return "", err
@@ -92,16 +99,21 @@ func NewKey(file string) (string, error) {
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	return key, os.Rename(tmp.Name(), file)
+	return key, place(tmp.Name(), file)
 }
 
-// Key reads the key and makes one when there is none yet.
+// Key reads the key and makes one when there is none yet. Of two that start
+// at once only one makes it, and both read the same.
 func Key(file string) (string, error) {
 	key, err := ReadKey(file)
-	if errors.Is(err, fs.ErrNotExist) {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return key, err
+	}
+	if _, err := write(file, os.Link); err != nil && !errors.Is(err, fs.ErrExist) {
+		// A disk without links: then the later of two wins.
 		return NewKey(file)
 	}
-	return key, err
+	return ReadKey(file)
 }
 
 // Link is the address that signs a browser in. The key comes after the #, which
@@ -155,7 +167,7 @@ func (s Server) login(next http.Handler) http.Handler {
 		}
 		switch {
 		case err != nil:
-			refuse(w, r, "The dashboard has no key that it can use: "+err.Error())
+			refuse(w, r, noKey)
 		case !same(held, part(key, "cookie")):
 			refuse(w, r, signIn)
 		case !static(r) && !same(r.Header.Get(PageHeader), part(key, "page")):
@@ -186,6 +198,7 @@ func refuse(w http.ResponseWriter, r *http.Request, why string) {
 		http.Redirect(w, r, "login", http.StatusSeeOther)
 		return
 	}
+	w.Header().Set(LoginHeader, "required")
 	http.Error(w, why, http.StatusUnauthorized)
 }
 
@@ -221,13 +234,15 @@ func (s Server) signIn(w http.ResponseWriter, r *http.Request, key string, keyEr
 	}
 	switch {
 	case keyErr != nil:
-		http.Error(w, "The dashboard has no key that it can use: "+keyErr.Error(), http.StatusUnauthorized)
+		http.Error(w, noKey, http.StatusUnauthorized)
 	case !same(strings.TrimSpace(sent.Key), key):
 		http.Error(w, "This is not the key of this dashboard. Run \"rlock dashboard link\" again and use the whole link.", http.StatusUnauthorized)
 	default:
 		http.SetCookie(w, &http.Cookie{
 			Name: cookieName(r), Value: part(key, "cookie"), Path: "/",
 			MaxAge: cookieDays * 24 * int(time.Hour/time.Second), HttpOnly: true, SameSite: http.SameSiteStrictMode,
+			// Behind a proxy that adds TLS the cookie is for TLS only.
+			Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
 		})
 		writeJSON(w, map[string]string{"page": part(key, "page")})
 	}

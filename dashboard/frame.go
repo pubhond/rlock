@@ -45,8 +45,14 @@ func colours(page string) string {
 }
 
 // pagePolicy is sent with the dashboard page. A frame on it may only ever show
-// a page of an extension, so one cannot send itself to another website.
+// a page of an extension, so one cannot send itself to another website. And
+// no other page may show the dashboard in a frame: a server on another port of
+// this host could else lay something over it and borrow the clicks of the user.
 func pagePolicy(r *http.Request) string {
+	return frames(r) + "; frame-ancestors 'self'"
+}
+
+func frames(r *http.Request) string {
 	host, port, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		host, port = r.Host, ""
@@ -102,8 +108,8 @@ func (s Server) extensionFrame(host ext.Host) http.HandlerFunc {
 			http.Error(w, "the files of the extension could not be read", http.StatusInternalServerError)
 			return
 		}
-		// The settings are not given to the page: they may hold a key, and any program
-		// on this machine can ask for this document. The backend has them.
+		// The settings are not given to the page: they may hold a key, and this document
+		// needs only the cookie of the login. The backend has them.
 		// json.Marshal writes < and > as escapes, so this cannot end the script.
 		frame, err := json.Marshal(map[string]any{"name": l.Name, "kind": kind, "id": id})
 		if err != nil {

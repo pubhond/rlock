@@ -112,7 +112,7 @@ func TestNothingWithoutTheLogin(t *testing.T) {
 				}
 				continue
 			case v.method == "GET" && v.path == "/" && rec.Code == http.StatusSeeOther && rec.Header().Get("Location") == "/login":
-			case rec.Code == http.StatusUnauthorized:
+			case rec.Code == http.StatusUnauthorized && rec.Header().Get(dashboard.LoginHeader) != "":
 			default:
 				t.Errorf("%s %s as %s: %d %s", v.method, v.path, name, rec.Code, rec.Body)
 			}
@@ -275,7 +275,7 @@ func TestKeyThatCannotBeUsed(t *testing.T) {
 		want  string
 	}{
 		"open to others": {func(t *testing.T, file string) { os.Chmod(file, 0o644) }, "can be read by others"},
-		"gone":           {func(t *testing.T, file string) { os.Remove(file) }, "no key"},
+		"gone":           {func(t *testing.T, file string) { os.Remove(file) }, "no such file"},
 		"empty":          {func(t *testing.T, file string) { os.WriteFile(file, nil, 0o600) }, "holds no key"},
 		"a link": {func(t *testing.T, file string) {
 			os.Rename(file, file+".real")
@@ -285,8 +285,13 @@ func TestKeyThatCannotBeUsed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, key, file := locked(t, `{}`)
 			tc.spoil(t, file)
-			if rec := (visit{path: "/api/status", cookie: true, page: true}).at(h, key); rec.Code != 401 || !strings.Contains(rec.Body.String(), tc.want) {
+			// The refusal names the command, and not the folder: whoever is refused need not learn it.
+			if rec := (visit{path: "/api/status", cookie: true, page: true}).at(h, key); rec.Code != 401 || !strings.Contains(rec.Body.String(), "rlock dashboard link") || strings.Contains(rec.Body.String(), filepath.Dir(file)) {
 				t.Errorf("signed in before: %d %s", rec.Code, rec.Body)
+			}
+			// The user is told what is wrong where they look for it.
+			if _, err := dashboard.ReadKey(file); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ReadKey = %v, want %q", err, tc.want)
 			}
 			if rec := (visit{method: "POST", path: "/login", body: `{"key":"` + key + `"}`}).at(h, key); rec.Code != 401 || rec.Header().Get("Set-Cookie") != "" {
 				t.Errorf("signing in: %d %s", rec.Code, rec.Body)
@@ -340,5 +345,76 @@ func TestOlderChecksStayWithTheLogin(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != 403 {
 		t.Errorf("another host name: %d", rec.Code)
+	}
+}
+
+// No other page may show the dashboard in a frame, and the page of the login in none at all.
+func TestPagesCannotBeFramed(t *testing.T) {
+	h, key, _ := locked(t, `{}`)
+	rec := visit{path: "/", cookie: true}.at(h, key)
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'self'") || rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
+		t.Errorf("the dashboard: %d %v", rec.Code, rec.Header())
+	}
+	rec = visit{path: "/login"}.at(h, key)
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Errorf("the login: %v", rec.Header())
+	}
+}
+
+// An extension that answers 401 is not the login: the page must be able to tell the two apart.
+func TestRefusalOfAnExtensionIsNotTheLogin(t *testing.T) {
+	globalConfig, folder := exttest.Install(t, "../examples/extensions/hello", `{"extensions":{"hello":true}}`)
+	if err := os.WriteFile(filepath.Join(folder, "hello.sh"), []byte("#!/bin/sh\necho '{\"status\":401,\"error\":\"go away\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	key, err := dashboard.Key(dashboard.KeyFile(globalConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: globalConfig, Extensions: func(host ext.Host) *ext.Set {
+		cfg, _ := match.Load(globalConfig, "")
+		return ext.Load(cfg, globalConfig, nil, host, ext.Taken{})
+	}}.Handler()
+	rec := visit{path: "/api/ext/hello/last", cookie: true, page: true}.at(h, key)
+	if rec.Code != 401 || rec.Header().Get(dashboard.LoginHeader) != "" || !strings.Contains(rec.Body.String(), "go away") {
+		t.Errorf("the extension: %d %v %s", rec.Code, rec.Header(), rec.Body)
+	}
+}
+
+// Behind a proxy that adds TLS the cookie is for TLS only.
+func TestCookieBehindTLS(t *testing.T) {
+	h, key, _ := locked(t, `{}`)
+	for proto, want := range map[string]bool{"https": true, "http": false, "": false} {
+		rec := visit{method: "POST", path: "/login", body: `{"key":"` + key + `"}`, headers: []string{"X-Forwarded-Proto", proto}}.at(h, key)
+		if cookies := rec.Result().Cookies(); len(cookies) != 1 || cookies[0].Secure != want {
+			t.Errorf("X-Forwarded-Proto %q: %v", proto, cookies)
+		}
+	}
+}
+
+// Two that start at once and find no key end up with the same one.
+func TestKeyIsMadeOnce(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sub", dashboard.KeyName)
+	keys := make(chan string, 16)
+	for range 16 {
+		go func() {
+			key, err := dashboard.Key(file)
+			if err != nil {
+				t.Error(err)
+			}
+			keys <- key
+		}()
+	}
+	first := <-keys
+	for range 15 {
+		if key := <-keys; key != first {
+			t.Fatalf("two keys: %q and %q", first, key)
+		}
+	}
+	if saved, err := dashboard.ReadKey(file); err != nil || saved != first {
+		t.Errorf("the file holds %q, %v", saved, err)
+	}
+	if left, _ := filepath.Glob(file + ".*"); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }

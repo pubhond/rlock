@@ -1671,11 +1671,24 @@ func dashboardCmd(args []string) int {
 		defer close(background)
 		srv.Background(ctx)
 	}()
+	handler := srv.Handler()
+	// localhost may mean ::1 to a browser. Nobody else should be able to answer there.
+	var also net.Listener
+	if host, port, splitErr := net.SplitHostPort(ln.Addr().String()); splitErr == nil && host == "127.0.0.1" {
+		if also, err = net.Listen("tcp6", net.JoinHostPort("::1", port)); err == nil {
+			go http.Serve(also, handler)
+		} else if errors.Is(err, syscall.EADDRINUSE) {
+			fmt.Fprintf(os.Stderr, "[rlock] another program listens on [::1]:%s, so open the dashboard as 127.0.0.1 and not as localhost\n", port)
+		}
+	}
 	go func() {
 		<-ctx.Done()
 		ln.Close()
+		if also != nil {
+			also.Close()
+		}
 	}()
-	err = http.Serve(ln, srv.Handler())
+	err = http.Serve(ln, handler)
 	stop()
 	<-background
 	if err != nil && ctx.Err() == nil {

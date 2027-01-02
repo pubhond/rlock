@@ -66,7 +66,12 @@
         try {
           const answer = await fetch("login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
           if (!answer.ok) throw new Error((await answer.text()).trim() || answer.statusText);
-          localStorage.setItem("rlock-page", (await answer.json()).page);
+          const { page } = await answer.json();
+          try {
+            localStorage.setItem("rlock-page", page);
+          } catch {
+            throw new Error("This browser keeps no data for this address, so it cannot stay signed in. Allow site data for it, or leave private browsing.");
+          }
           location.replace("./");
         } catch (err) {
           said.textContent = err.message;

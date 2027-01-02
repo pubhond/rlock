@@ -43,7 +43,7 @@ Done when every heavy command of the project gives `deny`, and `git status` give
 
 ## 5. Show the queue
 
-`rlock dashboard` serves http://127.0.0.1:7373 for as long as it runs. A browser signs in once with the link from `rlock dashboard link`; give that link to the user and to nobody else. On macOS, `rlock service install` starts it at every login. Ask before you install that.
+`rlock dashboard` serves http://127.0.0.1:7373 for as long as it runs. A browser signs in once with a link. Ask the user to run `rlock dashboard link` in their own terminal and open what it prints. Do not run it yourself: the link is a key, and it would end up in your transcript. On macOS, `rlock service install` starts it at every login. Ask before you install that.
 
 ## When commands wait too long
 

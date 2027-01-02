@@ -6048,7 +6048,7 @@
       }
       // A browser that is not signed in any more goes to the page of the login.
       function signedOut(answer) {
-        if (answer.status === 401) location.replace("login");
+        if (answer.status === 401 && answer.headers.get("X-Rlock-Login")) location.replace("login");
       }
       async function get(path, limit = 10 * SECOND) {
         const signal = AbortSignal.timeout(limit);

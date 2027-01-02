@@ -28,16 +28,16 @@ rlock dashboard link
 
 prints a link such as `http://127.0.0.1:7373/login#key=...`. Open it in the browser. The browser then stays signed in, also when the dashboard or the machine restarts, for 400 days.
 
-- **In a terminal**, `rlock dashboard` prints the same link when it starts. Where its output goes to a log (the service on macOS, a container), it only prints which command to run, so that the key is in no log.
+- **In a terminal**, `rlock dashboard` prints the same link when it starts. When its output is not a terminal (the service on macOS, a container, a pipe), it only prints which command to run, so that the key is in no log. A container that is started with a terminal (`docker run -t`, `tty: true`) or a recorded terminal does get the link into its log: start the dashboard without one there, or replace the key afterwards.
 - **In a container**, run the command inside it: `docker exec <container> rlock dashboard link`. Give `-addr` the address that your browser uses if it is another one, such as `-addr 127.0.0.1:8080` for a published port. Behind a proxy with a name from `dashboard_hosts`, keep everything from `/login#key=` on and put your address before it. The page of the login also takes a pasted link or key.
 - **A new key**: `rlock dashboard link -new` replaces it. Every browser is signed out at once, without a restart, and the new link signs one in again. Do this when the link went somewhere it should not.
-- **After an update** from a version without the login, an open dashboard shows the page of the login with this command. Nothing else changes.
+- **After an update** from a version without the login, opening the dashboard leads to the page of the login, which names this command. A page that was left open from before shows the same sentence as an error until it is loaded again.
 
 How it works:
 
 - The key is 32 random bytes in `dashboard.key` beside `config.json`, readable by you only. rlock refuses a key file that others can read.
-- The key stands after the `#` of the link. A browser sends that part to no server and puts it in no `Referer`, and the page of the login takes it out of the address bar and the history at once. It is sent once, in the body of a request, and the dashboard writes no log of requests.
-- The browser gets two values that are made from the key, and not the key itself: a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, named after the port, such as `rlock_7373`), and a second value that the page keeps for this address and port and sends with every request. Reading data and changing anything needs both. The cookie alone loads only the empty page and the scripts of extensions.
+- The key stands after the `#` of the link. A browser sends that part to no server and puts it in no `Referer`, and the page of the login takes it out of the address bar at once and replaces the entry in the history. Whether a browser keeps the first address somewhere else was not tried. It is sent once, in the body of a request, and the dashboard writes no log of requests.
+- The browser gets two values that are made from the key, and not the key itself: a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, named after the port, such as `rlock_7373`), and a second value that the page keeps for this address and port and sends with every request. Reading data and changing anything needs both. The cookie alone loads only the page without data and the page code of extensions. No other page can show the dashboard in a frame.
 - The checks from before stay on top: only local host names, no request from another website, and the header of the page for extensions.
 
 The reasons are in the [design](design/login.md). What the login does not do is in [SECURITY.md](../SECURITY.md): a program that runs as you can read the key, and plain HTTP protects nothing on a network.

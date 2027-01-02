@@ -193,6 +193,7 @@ func TestPagePolicy(t *testing.T) {
 		req.Host = host
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		want += "; frame-ancestors 'self'"
 		if got := rec.Header().Get("Content-Security-Policy"); rec.Code == 200 && got != want {
 			t.Errorf("host %q: policy %q, want %q", host, got, want)
 		}
