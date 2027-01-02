@@ -47,7 +47,7 @@ systemctl stop rlock docker.socket docker
 mkfs.ext4 -q -F -m 1 "$device"
 mount "$device" /mnt
 cd /home/rlock
-for name in .npm/_cacache .cache/ms-playwright go/pkg/mod .docker-data .rlock-tools; do
+for name in .npm/_cacache .cache/ms-playwright go/pkg/mod .docker-data; do
   if [[ -e $name ]]; then cp -a --parents "$name" /mnt; fi
 done
 chown rlock:rlock /mnt
@@ -57,21 +57,23 @@ chmod 755 /usr/local/sbin/rlock-seal
 echo 'rlock ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/local/sbin/rlock-seal' >/etc/sudoers.d/rlock
 chmod 440 /etc/sudoers.d/rlock
 arch=amd64 node=x64 lintsum=9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+gosum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+nodesum=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
 if [[ $(uname -m) == aarch64 ]]; then
   arch=arm64 node=arm64 lintsum=528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066
+  gosum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+  nodesum=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420
 fi
 archive=go1.27.5.linux-$arch.tar.gz
-expected=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -er --arg file "$archive" '.[] | .files[] | select(.filename==$file) | .sha256')
 curl -fsSL --retry 3 "https://go.dev/dl/$archive" -o "/tmp/$archive"
-echo "$expected  /tmp/$archive" | sha256sum -c -
-tar -xzf "/tmp/$archive" -C /opt
+echo "$gosum  /tmp/$archive" | sha256sum -c -
+tar -xozf "/tmp/$archive" -C /opt
 ln -s /opt/go/bin/go /usr/local/bin/go
 ln -s /opt/go/bin/gofmt /usr/local/bin/gofmt
 lint=golangci-lint-2.16.0-linux-$arch
 curl -fsSL --retry 3 "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/$lint.tar.gz" -o /tmp/lint.tar.gz
 echo "$lintsum  /tmp/lint.tar.gz" | sha256sum -c -
-tar -xzf /tmp/lint.tar.gz --strip-components=1 -C /usr/local/bin "$lint/golangci-lint"
-runuser -u rlock -- env GOMAXPROCS=8 /usr/local/bin/go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.2
+tar -xozf /tmp/lint.tar.gz --strip-components=1 -C /usr/local/bin "$lint/golangci-lint"
 install -d -m 1777 /run/rlock-work
 echo 'tmpfs /run/rlock-work tmpfs rw,nosuid,nodev,mode=1777,size=38% 0 0' >>/etc/fstab
 mount /run/rlock-work
@@ -86,18 +88,17 @@ systemctl enable --now docker
 docker info >/dev/null
 docker compose version
 docker buildx version
-nodeurl=https://nodejs.org/dist/latest-v26.x
-curl -fsSL --retry 3 "$nodeurl/SHASUMS256.txt" | grep " node-v26\..*-linux-$node\.tar\.xz$" > /tmp/node-checksum
-read -r _ nodearchive < /tmp/node-checksum
-curl -fsSL --retry 3 "$nodeurl/$nodearchive" -o "/tmp/$nodearchive"
-(cd /tmp && sha256sum -c node-checksum)
-tar -xJf "/tmp/$nodearchive" --strip-components=1 -C /usr/local
+nodearchive=node-v26.15.1-linux-$node.tar.xz
+curl -fsSL --retry 3 "https://nodejs.org/dist/v26.15.1/$nodearchive" -o "/tmp/$nodearchive"
+echo "$nodesum  /tmp/$nodearchive" | sha256sum -c -
+tar -xoJf "/tmp/$nodearchive" --strip-components=1 -C /usr/local
 node --version
 npm --version
 cat >/usr/local/lib/rlock-tools.sh <<'EOF'
 @TOOLS@
 EOF
-runuser -u rlock -- env HOME=/home/rlock bash /usr/local/lib/rlock-tools.sh || echo "RLOCK_NOTE tools are missing" >/dev/console
+tools=/usr/local/lib/rlock-tools.sh
+bash $tools || bash $tools || echo "RLOCK_NOTE the tools of tools.sh could not be installed" >/dev/console
 @BROWSERS@
 apt-get clean
 runuser -u rlock -- env HOME=/home/rlock docker info >/dev/null
@@ -122,7 +123,7 @@ StartLimitAction=poweroff
 [Service]
 User=rlock
 WorkingDirectory=/home/rlock
-Environment=PATH=/home/rlock/.rlock-tools/bin:/home/rlock/go/bin:/usr/local/bin:/usr/bin:/bin:$(pg_config --bindir)
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:$(pg_config --bindir):/home/rlock/go/bin
 ExecStart=/usr/local/bin/rlock-worker serve @SLOTS@ @IDLE@
 Restart=on-failure
 RestartSec=2

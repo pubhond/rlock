@@ -30,7 +30,11 @@ with world() as state:
         sys.exit(3 if text.startswith("refused") else 1)
     jobs = state["jobs"]
     action, *rest = command.split()
-    if action == "python3":
+    if action in state.get("hang", []):
+        nap = 60
+    elif action in state.get("say", {}):
+        print(state["say"][action])
+    elif action == "python3":
         print(json.dumps(state["status"]))
     elif action == "submit":
         jobs[rest[0]] = {"code": state.get("test_code", 0), "sent": json.loads(said)}

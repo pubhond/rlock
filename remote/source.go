@@ -13,6 +13,8 @@ import (
 	"strings"
 )
 
+var secretNames = map[string]bool{".ssh": true, ".aws": true, ".npmrc": true, ".netrc": true, "credentials.yaml": true, "credentials.json": true, "id_rsa": true, "id_ed25519": true, ".env": true, ".git-credentials": true, ".pypirc": true, ".gnupg": true, ".kube": true, ".huggingface": true, ".credentials.json": true, ".vault-token": true, ".dockercfg": true, ".dockerconfigjson": true, "application_default_credentials.json": true, "id_ecdsa": true, "id_dsa": true, "id_ed25519_sk": true, "id_ecdsa_sk": true, ".pgpass": true}
+
 func (p Project) Snapshot(ctx context.Context, root, dst string) error {
 	return p.snapshot(ctx, root, dst, func(string) bool { return false })
 }
@@ -57,10 +59,20 @@ func excluded(name string, excludes []string) bool {
 	}
 	for part := range strings.SplitSeq(strings.ToLower(name), "/") {
 		switch part {
-		case ".git", ".rlock-artifacts", ".ssh", ".aws", "node_modules", ".npmrc", ".netrc", "credentials.yaml", "credentials.json", "id_rsa", "id_ed25519", ".env":
+		case ".git", ".rlock-artifacts", "node_modules":
 			return true
 		}
-		if strings.HasPrefix(part, ".env.") && part != ".env.example" || strings.HasSuffix(part, ".pem") || strings.HasSuffix(part, ".key") || strings.HasSuffix(part, ".p12") {
+	}
+	return secret(name)
+}
+
+func secret(name string) bool {
+	name = strings.ToLower(strings.TrimPrefix(name, "/"))
+	if strings.HasSuffix("/"+name, "/.docker/config.json") {
+		return true
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if secretNames[part] || strings.HasPrefix(part, ".env.") && part != ".env.example" || strings.HasSuffix(part, ".pem") || strings.HasSuffix(part, ".key") || strings.HasSuffix(part, ".p12") {
 			return true
 		}
 	}
@@ -109,6 +121,13 @@ func copyEntry(src *os.Root, name, dst string) error {
 }
 
 func CopyInputs(dir, dst string) error {
+	full, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if full, err = filepath.EvalSymlinks(full); err != nil {
+		return err
+	}
 	src, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -122,7 +141,7 @@ func CopyInputs(dir, dst string) error {
 		if err != nil {
 			return err
 		}
-		if excluded(name, nil) || entry.Type()&os.ModeSymlink != 0 {
+		if excluded(name, nil) || secret(filepath.Join(full, name)) || entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("refusing EC2 input %q", name)
 		}
 		if entry.IsDir() {

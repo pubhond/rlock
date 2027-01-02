@@ -37,7 +37,11 @@ systemctl daemon-reload
 systemctl enable --now rlock-limit`
 )
 
-var publicKey = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
+var (
+	publicKey   = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
+	commentLine = regexp.MustCompile(`(?m)^[ \t]*# .*\n`)
+	indent      = regexp.MustCompile(`(?m)^(?:    )+`)
+)
 
 type BootOptions struct {
 	Key   string
@@ -57,8 +61,8 @@ func UserData(o BootOptions) ([]byte, error) {
 	}
 	script := ec2scripts.Bootstrap
 	for _, part := range []struct{ name, value string }{
-		{"WATCH", ec2scripts.Watch},
-		{"WORKER", ec2scripts.Worker},
+		{"WATCH", tabs(ec2scripts.Watch)},
+		{"WORKER", tabs(ec2scripts.Worker)},
 		{"TOOLS", ec2scripts.Tools},
 		{"BROWSERS", provisioning.Browsers},
 		{"KEY", key},
@@ -74,7 +78,7 @@ func UserData(o BootOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := w.Write([]byte(script)); err != nil {
+	if _, err := w.Write([]byte(commentLine.ReplaceAllString(script, ""))); err != nil {
 		return nil, err
 	}
 	if err := w.Close(); err != nil {
@@ -84,4 +88,8 @@ func UserData(o BootOptions) ([]byte, error) {
 		return nil, fmt.Errorf("the start script has %d bytes, and EC2 takes %d", b.Len(), largestScript)
 	}
 	return b.Bytes(), nil
+}
+
+func tabs(code string) string {
+	return indent.ReplaceAllStringFunc(code, func(spaces string) string { return strings.Repeat("\t", len(spaces)/4) })
 }

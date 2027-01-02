@@ -17,7 +17,7 @@ Writes `.rlock.json`, seeded from Makefile targets containing `test`, `e2e`, `in
 ```
 
 - `match`: regexes anchored at the start of each shell segment (after `VAR=x`, `env`, `time`, `rtk`). Added to the built-ins: `go test`, `cargo test`, `pytest`, `playwright test`, `vitest`, `npm|pnpm|yarn|bun [run] test|e2e|check`, `svelte-check`, `docker build`, `docker compose build|run`, `docker compose up -d`.
-- Matching sees through `bash|sh|zsh -c '...'` and `eval`, skips heredoc bodies, and ignores `make` flags (`-C`, `-f`, `-j N`) so `make -C web check` matches `make check`.
+- Matching sees through `bash|sh|zsh -c '...'` and `eval`, skips heredoc bodies unless a shell reads them, and ignores `make` flags (`-C`, `-f`, `-j N`) so `make -C web check` matches `make check`.
 - `cd X && ...` and `make -C X` are matched against the `.rlock.json` of the directory they land in, so a command aimed at another project uses that project's patterns. Each command is also checked against the session directory's config. If the target project uses a different `resource`, the suggested wrapper adds `-resource`.
 - `ignore`: regexes searched anywhere in the segment. Built-in: `--watch`, `watch`, `--ui`.
 - `project`: the name runs are recorded and shown under. Without it, rlock uses the name of the git repository at `remote.origin.url`, and follows a clone of a local folder to that folder's own name. Without a remote it uses the repository's folder name. The name of a git worktree, or of a clone in a folder with another name, is recorded separately. A scratch copy is recorded under the project of the Claude Code or Codex session that ran it: a folder outside any git repository or project file, or a repository without a remote in a temporary folder such as `/tmp`. Only the project file sets this, not the global config. `rlock init` fills it in.
@@ -43,13 +43,14 @@ It denies instead of rewriting the command because other PreToolUse hooks (e.g. 
 
 - `~/go/bin` is where Go puts programs. If `command -v rlock` prints another path, use that one.
 - Codex skips a new or changed hook until you approve it with `/hooks`.
-- Before `rlock ec2 up`, Claude Code asks you. Codex has no such question in its hooks, so there it is blocked and you run it yourself.
+- Before `rlock ec2 up`, `rlock ec2 start`, `rlock runpod start` or `rlock run -target runpod`, Claude Code asks you. Codex has no such question in its hooks, so there it is blocked and you run it yourself.
+- It finds these behind `timeout`, `env`, `sudo` and the like, a full path, `if`, quotes, redirections, `eval`, `bash -c` and a heredoc that a shell reads. It also asks when the action or the `-target` is a variable. Text that only mentions a command, such as a commit message, does not count.
 - A command that must stay on this machine in every session belongs in `local` in `remote.json`, not in the instructions of a project.
 
 ## Limits
 
 - Only the duration of the wrapped command is locked. Containers or dev servers left running afterwards (`docker compose up -d`, `make api`) keep their ports; the lock does not.
-- Commands inside Makefiles or scripts are not intercepted, only what the agent types. Wrap at the entry point. A wrapper script like `./run.sh` is invisible to the hook unless you add it to `match`.
+- Commands inside Makefiles or scripts are not intercepted, only what the agent types. That goes for the question before a paid start too. Wrap at the entry point. A wrapper script like `./run.sh` is invisible to the hook unless you add it to `match`.
 - Anything started outside Claude Code and Codex (editor test runners, plain terminals) bypasses the hook.
 - `cd` is tracked linearly through a command, without modelling subshell scope.
 - If `rlock` itself is `SIGKILL`ed the lock frees while its child may keep running.

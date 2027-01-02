@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pubhond/rlock/remote"
@@ -331,5 +332,7 @@ func (c connection) sync(ctx context.Context, local, remote string, upload bool)
 	}
 	cmd := exec.CommandContext(ctx, "rsync", append(flags, "--rsync-path=flock -s queue/transfer rsync", "-z", "-e", strings.Join(opts, " "), "--", from, to)...)
 	cmd.Stderr = os.Stderr
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
 	return cmd.Run()
 }

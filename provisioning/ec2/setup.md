@@ -4,7 +4,7 @@ Run these steps from the root of your rlock checkout. Use the same terminal for 
 
 ## 1. Choose the account and network
 
-Install the rlock binary above, AWS CLI v2, Python 3.11+, Git, OpenSSH, rsync, Bash, curl and jq. Configure an authenticated AWS profile with `aws configure sso` or your normal AWS login. Use a dedicated account or an isolated VPC and trusted projects. A worker can read other jobs, mount Docker volumes and control the host. Give it no instance profile, private network access to sensitive systems or production credentials.
+Install the rlock binary above, AWS CLI v2, Python 3.11+, Git, OpenSSH, rsync ([3.5.0 or later, 3.2.8 or later on Ubuntu, or macOS's openrsync](../../docs/pc.md#files-and-environment)), Bash, curl and jq. Configure an authenticated AWS profile with `aws configure sso` or your normal AWS login. Use a dedicated account or an isolated VPC and trusted projects. A worker can read other jobs, mount Docker volumes and control the host. Give it no instance profile, private network access to sensitive systems or production credentials.
 
 Use an account with sufficient **Standard Spot vCPU quota** for the selected instance types. Check the separate On-Demand quota if benchmarking. The example uses 32-vCPU x86 instances with 64 GiB RAM. A replacement can briefly overlap a stopped worker. Capacity and quota must be available in the disk's zone. Confirm Spot prices, public IPv4 charges and storage rates in the chosen region before launching. The two encrypted gp3 volumes total 100 GiB, roughly $8/month in us-east-1 even when stopped. Set a budget alert.
 
@@ -85,7 +85,7 @@ aws ec2 describe-volumes --volume-ids "$volume" --query 'Volumes[0].[Encrypted,S
 jq --arg volume "$volume" '.data_volume=$volume' "$d/settings.json" > "$d/spot.json"
 install -d -m 700 "$d/provisioning/ec2/gremlins"
 install -m 600 provisioning/ec2/gremlins/watch.py "$d/provisioning/ec2/gremlins/"
-install -m 600 provisioning/ec2/*.py provisioning/ec2/bootstrap.sh "$d/provisioning/ec2/"
+install -m 600 provisioning/ec2/*.py provisioning/ec2/*.sh "$d/provisioning/ec2/"
 install -m 600 provisioning/browsers.sh "$d/provisioning/"
 ```
 

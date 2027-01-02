@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/remote"
 )
 
@@ -82,6 +83,9 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 	if err := c.closing(time.Now()); err != nil {
 		return 2, err
 	}
+	if err := remote.CheckRsync(); err != nil {
+		return 2, err
+	}
 	rel, err := filepath.Rel(root, cwd)
 	if err != nil {
 		return 2, err
@@ -90,7 +94,7 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 		parts = "main"
 	}
 	snapshot := fmt.Sprintf("%x", sha256.Sum256([]byte(root)))[:24]
-	job := Request{Snapshot: snapshot, Options: opt, Args: args, Parts: strings.Split(parts, ","), Wait: opt.Wait.Seconds(), Cwd: rel, Project: cmp.Or(opt.Project, filepath.Base(root)), Worktree: opt.Worktree, Name: nameOf(inputs)}
+	job := Request{Snapshot: snapshot, Options: opt, Args: args, Parts: strings.Split(parts, ","), Wait: opt.Wait.Seconds(), Cwd: rel, Project: lock.Printable(cmp.Or(opt.Project, filepath.Base(root)), 80), Worktree: lock.Printable(opt.Worktree, 80), Name: nameOf(inputs)}
 	valid := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 	for i, part := range job.Parts {
 		if !valid.MatchString(part) || slices.Contains(job.Parts[:i], part) {
@@ -127,7 +131,7 @@ func (c Config) Run(ctx context.Context, cwd string, args []string, opt Options)
 			return 2, err
 		}
 	} else {
-		c.pod.mayCreate = true
+		c.pod.mayCreate, c.pod.newWork = true, true
 		if limit := time.Duration(c.pod.MaxHours * float64(time.Hour)); opt.Wait > limit {
 			fmt.Fprintf(os.Stderr, "[rlock] the pod stops %s after the last submission (max_hours), sooner than this batch gives up. What has not run by then runs when the pod is next started.\n", limit)
 		}
@@ -321,7 +325,7 @@ func (c connection) collect(ctx context.Context, worker, key, dst string) (int, 
 }
 
 func (c connection) exitCode(ctx context.Context, key string) (int, error) {
-	data, err := exec.CommandContext(ctx, "ssh", slices.Concat(c.options, []string{c.host, "cat", "queue/jobs/" + key + "/results/done.json"})...).Output()
+	data, err := output(exec.CommandContext(ctx, "ssh", slices.Concat(c.options, []string{c.host, "cat", "queue/jobs/" + key + "/results/done.json"})...))
 	if err != nil {
 		return 125, err
 	}

@@ -12,27 +12,56 @@ import (
 
 // CacheFolder finds the folder that a job of the project sees as /cache/<to>.
 // The first part of to is the name of a cache in worker.json.
-func CacheFolder(home, project, to string) (string, error) {
+func CacheFolder(home, project, to string) (cache, folder string, err error) {
 	to = filepath.Clean(to)
 	name, rest, _ := strings.Cut(filepath.ToSlash(to), "/")
 	if !filepath.IsLocal(to) || !validName.MatchString(name) {
-		return "", fmt.Errorf("%q is not a folder in a cache, such as data/my-set", to)
+		return "", "", fmt.Errorf("%q is not a folder in a cache, such as data/my-set", to)
 	}
 	settings, err := workerSettings(home, project)
 	if err != nil {
+		return "", "", err
+	}
+	if settings[cacheSetting+name] == "" {
+		return "", "", fmt.Errorf("this machine has no cache %q for %s, only: %s", name, project, strings.Join(named(settings, cacheSetting), ", "))
+	}
+	from := cacheDir(home, settings[cacheSetting+name])
+	if _, err := os.Stat(from); err != nil {
+		return "", "", fmt.Errorf("cache %s: %w", name, err)
+	}
+	return from, filepath.Join(from, filepath.FromSlash(rest)), nil
+}
+
+func CacheOf(home, dir string) (string, error) {
+	all, err := readSettings(home)
+	if err != nil {
 		return "", err
 	}
-	from := settings[cacheSetting+name]
-	if from == "" {
-		return "", fmt.Errorf("this machine has no cache %q for %s, only: %s", name, project, strings.Join(named(settings, cacheSetting), ", "))
+	for _, settings := range all {
+		for _, name := range named(settings, cacheSetting) {
+			from := cacheDir(home, settings[cacheSetting+name])
+			if rel, err := filepath.Rel(from, dir); err == nil && filepath.IsLocal(rel) {
+				return from, nil
+			}
+			cache, err := os.Stat(from)
+			if err != nil {
+				continue
+			}
+			for at := dir; at != filepath.Dir(at); at = filepath.Dir(at) {
+				if info, err := os.Stat(at); err == nil && os.SameFile(info, cache) {
+					return at, nil
+				}
+			}
+		}
 	}
-	if in, ok := strings.CutPrefix(from, "~/"); ok {
-		from = filepath.Join(home, in)
+	return "", nil
+}
+
+func cacheDir(home, setting string) string {
+	if in, ok := strings.CutPrefix(setting, "~/"); ok {
+		return filepath.Join(home, in)
 	}
-	if _, err := os.Stat(from); err != nil {
-		return "", fmt.Errorf("cache %s: %w", name, err)
-	}
-	return filepath.Join(from, filepath.FromSlash(rest)), nil
+	return filepath.Clean(setting)
 }
 
 // Downloader is the machine named in remote.json, used to download there.

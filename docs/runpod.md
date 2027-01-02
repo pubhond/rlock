@@ -6,7 +6,7 @@ This has been tested against a fake RunPod API, not yet against RunPod itself. W
 
 ## Set it up
 
-1. Create a RunPod API key that can manage pods, and save it in a file that only you can read.
+1. Create a RunPod API key that can manage pods and run commands on them (`pods:write`), and save it in a file that only you can read. In a team account the role also needs the Terminal permission.
 2. Put `runpod.json` next to the global rlock config, `~/.config/rlock/runpod.json`:
 
 ```json
@@ -47,17 +47,18 @@ rlock runpod delete -force                              # deletes the pod and it
 - **Running time.** The pod stops itself when idle. As a backstop it is created with a stop time, which every submission and `rlock runpod start` moves to `max_hours` from then. A part that is still running when the pod stops ends with exit 125: its log and files are kept, and it is not run again. Parts that had not started run when the pod is next started.
 - **Disk.** A stopped pod is still billed for its volume disk. `rlock runpod delete -force` ends that too. A network volume is billed until you delete it in RunPod.
 - **A new pod that never becomes usable**, say because its image has no sshd, is deleted again.
-- **Turned off** with `"allow": false` for `runpod` in the global config, nothing new is sent and `rlock runpod start` is refused. What was already sent can still be collected or cancelled, which starts the pod.
+- **Turned off** with `"allow": false` for `runpod` in the global config, nothing new is sent and `rlock runpod start` is refused. What was already sent can still be collected or cancelled while the pod runs. To wake a stopped pod for that, turn RunPod on again first.
 - **A stopped pod can lose its GPU** to someone else, so that starting it fails. Your results are on its disk. Start it later, or delete it and submit again. With a network volume, the results outlast the pod: `rlock runpod start` rents a new one that sees them.
-- `status`, `list` and `logs` never rent or start a pod. `collect`, `cancel` and `edit` start a stopped one, and never rent a new one. Starting it also lets other batches that wait there run.
+- Only `rlock run -target runpod` and `rlock runpod start` rent or start a pod. `status`, `list`, `logs`, `collect`, `cancel` and `edit` never do. On a stopped pod, `collect`, `cancel` and `edit` say so: run `rlock runpod start` first. Starting it also lets batches that wait there run, including one that you want to cancel.
+- The [hook](projects.md#claude-code-and-codex) asks you before an agent runs `rlock run -target runpod` or `rlock runpod start`.
 
 ## Good to know
 
 - A changed `image`, `gpu` or disk size takes effect on a new pod. Collect your results, then run `rlock runpod delete -force`.
-- Machines that share a network volume each have a pod and a queue of their own, and share the caches.
-- Files are copied over SSH to the pod's public address. A pod gets a new host key at each start, and rlock trusts the first one it sees.
+- A network volume serves one machine. rlock does not set up a pod whose volume holds the queue of another machine, because pods run as root and a job there could change what this one gets back. If that machine no longer uses the volume, remove its `/workspace/rlock/rlock-…` folder, from a terminal on any pod with the volume.
+- Files are copied over SSH to the pod's public address. A pod gets a new host key at each start. rlock asks RunPod for it, by running a command on the pod through the API, and connects only to a pod that has that key. It does not connect when RunPod cannot run the command, or when the image keeps its host keys outside `/etc/ssh`. An image that was published with host keys in it gives every pod the same ones, so the check proves little there. rlock only refuses a shared volume for new work: what was sent before can still be collected and cancelled.
 - The pod has no database or Docker services, unlike an EC2 worker.
-- Jobs get the image's environment, without the pod's API key.
+- Your own API key is not sent to the pod. RunPod puts a key of its own into each pod, which it describes as limited to that pod. rlock leaves it out of a job's environment, but a job runs as the same user as the worker and can still read it. Expect that a job can stop or delete its pod, or move its stop time, so run only code that you trust there.
 - In a RunPod team account, add `~/.config/rlock/runpod/key.pub` to the account's SSH keys, as team pods ignore `PUBLIC_KEY`.
 
 ---

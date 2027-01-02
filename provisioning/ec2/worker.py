@@ -279,12 +279,16 @@ def run(batch, job, part, slot, cpus):
     work = WORK / (f"job-{batch.name}" if carried else f"slot-{slot}")
     pg = work / "pg"
     start = time.time()
-    code = 125
+    code, ran = 125, False
     with (output / "run.log").open("ab", buffering=0) as log:
         try:
             set_aside(work)
             work.mkdir(parents=True)
             (work / "tmp").mkdir()
+            own = work / "own/bin"
+            own.mkdir(parents=True)
+            if (ROOT / "tools/gremlins").exists():
+                (own / "gremlins").symlink_to(ROOT / "tools/gremlins")
             (output / "started").touch()
             if (output / "files").exists():
                 shutil.rmtree(output / "files")
@@ -304,7 +308,8 @@ def run(batch, job, part, slot, cpus):
             env = dict(
                 {**os.environ, **job.get("env", {})},
                 RLOCK_WORKER=POD or "ec2",
-                PATH=str(ROOT / "tools") + os.pathsep + os.environ["PATH"],
+                PATH=f"{own}:{os.environ['PATH']}:{ROOT / 'tools'}",
+                NPM_CONFIG_PREFIX=str(own.parent),
                 RLOCK_PART=part,
                 TMPDIR=str(work / "tmp"),
                 RLOCK_OUTPUT=str(output / "files"),
@@ -368,6 +373,7 @@ def run(batch, job, part, slot, cpus):
                             stdout=stream,
                             stderr=stream,
                         )
+                        ran = True
                 if code < 0:
                     code = 128 - code
                 if (code or carried) and stop.exists():
@@ -397,7 +403,8 @@ def run(batch, job, part, slot, cpus):
                 with contextlib.suppress(OSError):
                     log.write(b"[rlock] the disk of this worker was full\n")
             write_when_possible(
-                output / "result.json", {"code": code, "seconds": time.time() - start}
+                output / "result.json",
+                {"code": code, "seconds": ran * (time.time() - start)},
             )
             shutil.rmtree(work, ignore_errors=True)
 
@@ -433,6 +440,8 @@ def pending(active=()):
             else:
                 yield batch, job, part
         if len(codes) == len(job["parts"]):
+            if job.pop("env", 0):
+                write(batch / "job.json", job)
             write(batch / "results/done.json", {"code": next(filter(bool, codes), 0)})
             snapshot = job.get("snapshot", "")
             if ID.fullmatch(snapshot) and (batch / "src").exists():
@@ -660,10 +669,14 @@ def drain(force=False):
             ):
                 raise Refused("the worker is receiving an upload")
         marker.write_text(boot_id())
+    cancelled = []
     for key in unfinished:
-        with contextlib.suppress(Refused):
+        try:
             cancel(key)
-    return {"batches": done, "cancelled": unfinished}
+            cancelled.append(key)
+        except Refused:
+            done.append(key)
+    return {"batches": done, "cancelled": cancelled}
 
 
 def docker(*args):

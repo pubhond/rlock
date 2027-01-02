@@ -22,7 +22,6 @@ const (
 	fetchTries  = 5
 	codeNoTurn  = 75
 	codeBroken  = 125
-	codeMissing = 127
 	codeStopped = 130
 )
 
@@ -96,6 +95,9 @@ func stays(err error) error { return fmt.Errorf("%w: %w", ErrStays, err) }
 
 func (s *Sent) send(ctx context.Context, id string, m Move) error {
 	w := s.worker
+	if err := remote.CheckRsync(); err != nil {
+		return err
+	}
 	load, err := m.Carry.Load(ctx, s.stage, s.home)
 	if err != nil {
 		return err
@@ -263,19 +265,26 @@ func (s *Sent) fetch(ctx context.Context) (int, error) {
 }
 
 func (s *Sent) returns(ctx context.Context, code int) error {
-	switch code {
-	case codeNoTurn:
-		return fmt.Errorf("%w: it did not start there", ErrBack)
-	case codeBroken:
-		return fmt.Errorf("%w: the worker could not run it", ErrBack)
-	case codeMissing:
-		return fmt.Errorf("%w: a program that it uses is missing there", ErrBack)
-	case codeStopped:
+	switch {
+	case code == codeStopped:
 		if s.removed(ctx) {
 			return fmt.Errorf("%w: the worker is being removed", ErrBack)
 		}
+	case !s.neverRan():
+	case code == codeNoTurn:
+		return fmt.Errorf("%w: it did not start there", ErrBack)
+	default:
+		return fmt.Errorf("%w: the worker could not run it", ErrBack)
 	}
 	return nil
+}
+
+func (s *Sent) neverRan() bool {
+	data, err := os.ReadFile(filepath.Join(s.record.Dir(), "main", "result.json"))
+	var result struct {
+		Seconds *float64 `json:"seconds"`
+	}
+	return err == nil && json.Unmarshal(data, &result) == nil && result.Seconds != nil && *result.Seconds == 0
 }
 
 func (s *Sent) lost() bool {

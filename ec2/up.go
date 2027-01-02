@@ -31,6 +31,7 @@ const (
 
 var (
 	hostKey     = regexp.MustCompile(`RLOCK_HOST (ssh-ed25519 [A-Za-z0-9+/=]+)`)
+	startNote   = regexp.MustCompile(`RLOCK_NOTE ([^\r\n]*)`)
 	failedStart = regexp.MustCompile(`RLOCK_FAILED[^\r\n]*`)
 )
 
@@ -395,6 +396,9 @@ func (m Manager) awaitReady(ctx context.Context, c Config, s *state) error {
 		if len(keys) > 0 && strings.Contains(console.Output, "RLOCK_READY") {
 			if s.Volume = vm.disk(blankDisk); s.Volume == "" {
 				return errors.New("AWS does not name the disk for the snapshot")
+			}
+			if note := startNote.FindStringSubmatch(console.Output); note != nil {
+				m.say("%s", note[1])
 			}
 			s.IP = vm.PublicIpAddress
 			line := s.Instance + " " + keys[len(keys)-1][1] + "\n"

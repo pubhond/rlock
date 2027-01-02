@@ -16,7 +16,7 @@ tar -C provisioning/ec2/gremlins -cf - install.py runner.py journal.go.in watch.
 worker_ssh 'bash ~/queue/tools/src/smoke.sh && bash ~/queue/tools/src/smoke.sh legacy'
 ```
 
-The installer checks the upstream Go module checksum, modifies a temporary copy of Gremlins v0.10.2 and installs a separate executable. Stock Gremlins remains in `~/go/bin`. The smoke tests interrupt a disposable package and compare resumed results with an independent run.
+The installer checks the upstream Go module checksum, modifies a temporary copy of Gremlins v0.10.2 and installs a separate executable. Stock Gremlins stays in `/usr/local/bin`. The smoke tests interrupt a disposable package and compare resumed results with an independent run.
 
 From an approved project run the usual command, for example
 
@@ -25,7 +25,7 @@ rlock run -target ec2 -detach -cores 2 -memory-mb 4096 -- \
   bash -ec 'gremlins unleash --test-selection --schemata --workers 1 ./internal/store -o "$RLOCK_OUTPUT/report.json"'
 ```
 
-Workers provisioned with the current bootstrap put `~/queue/tools` first on the job PATH. On older workers call `"$HOME/queue/tools/gremlins"` explicitly. Use the stock binary to bypass checkpointing.
+In a job, a plain `gremlins` is this one.
 
 ## What survives
 

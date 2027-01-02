@@ -46,6 +46,8 @@ type Manager struct {
 	Agent   Agent
 	Address func(context.Context) (netip.Addr, error)
 	Out     io.Writer
+
+	Patience time.Duration
 }
 
 type state struct {

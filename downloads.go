@@ -41,6 +41,8 @@ type downloadOrder struct {
 	Items    []download.Item `json:"items"`
 	Dataset  *remote.Dataset `json:"dataset,omitempty"`
 	Failed   bool            `json:"failed,omitempty"` // a file failed in an earlier turn
+
+	within string
 }
 
 // downloadEvent is a line that the receiving side writes to stdout.
@@ -156,6 +158,9 @@ func downloadCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "[rlock] saving to", place)
 	default:
 		if order.To, err = filepath.Abs(*to); err != nil {
+			return fail(err)
+		}
+		if order.within, err = remote.CacheOf(home, order.To); err != nil {
 			return fail(err)
 		}
 		place = order.To
@@ -332,6 +337,7 @@ func (t turns) yieldAfter(ctx context.Context, turn time.Duration, yield func())
 
 func downloadHere(ctx context.Context, order downloadOrder, tell func(downloadEvent)) error {
 	f := download.New(order.To, order.Rate, order.Parallel)
+	f.Within = order.within
 	events, done := make(chan downloadEvent), make(chan error, 1)
 	go func() {
 		done <- f.Run(ctx, order.Items, func(r download.Result) { events <- downloadEvent{Result: &r, Received: f.Received()} })
@@ -492,7 +498,7 @@ func defaultFolder(home, setting, project string) (string, error) {
 // already is not downloaded into it again.
 func placeDownloads(home string, order downloadOrder) (remote.Library, downloadOrder, []download.Result, error) {
 	lib, libErr := remote.OpenLibrary(home)
-	known := map[string]string{}
+	known := map[string][]download.Record{}
 	if libErr == nil {
 		known = lib.Known()
 	}
@@ -507,11 +513,22 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 		}
 		return lib.Local(at)
 	}
+	inLibrary := func(it download.Item) string {
+		if it.SHA256 == "" && strings.Contains(it.URL, "?") {
+			return ""
+		}
+		for _, r := range known[it.Address()] {
+			if (it.SHA256 == "" || it.SHA256 == r.SHA256) && (it.Size == 0 || it.Size == r.Size) {
+				return r.Name
+			}
+		}
+		return ""
+	}
 	if order.Dataset == nil {
 		var to string
 		switch {
 		case order.To != "":
-			to, err = remote.CacheFolder(home, order.Project, order.To)
+			order.within, to, err = remote.CacheFolder(home, order.Project, order.To)
 		case cfg.DownloadsDir == "":
 			err = fmt.Errorf("-to needs a folder, or downloads_dir in %s on the machine that downloads", match.GlobalPath())
 		default:
@@ -520,7 +537,7 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 			}
 		}
 		for _, it := range order.Items {
-			if at := known[it.Address()]; at != "" && err == nil {
+			if at := inLibrary(it); at != "" && err == nil {
 				fmt.Fprintf(os.Stderr, "[rlock] %s is also in the dataset library, as %s.\n", it.Name, shown(at))
 			}
 		}
@@ -537,7 +554,7 @@ func placeDownloads(home string, order downloadOrder) (remote.Library, downloadO
 		if it.Name == "dataset.json" {
 			return lib, order, nil, errors.New("the name dataset.json is taken by the library, so give the file another one")
 		}
-		at := known[it.Address()]
+		at := inLibrary(it)
 		if at != "" && !strings.HasPrefix(at, "/datasets/"+d.Name+"/") {
 			there = append(there, download.Result{Name: it.Name, Had: true, Note: "in the library as " + shown(at)})
 			continue
@@ -635,7 +652,7 @@ func datasetsCmd(args []string) int {
 	}
 	if name != "" {
 		d := answer.Datasets[0]
-		fmt.Printf("%s (%s)\n%s\nlicence:  %s\nsize:     %s in %d files\nadded:    %s by %s\n", d.Name, d.State, d.About, d.Licence, download.Bytes(d.Bytes), d.Files, d.Added.Format("2006-01-02"), d.AddedBy)
+		fmt.Printf("%s (%s)\n%s\nlicence:  %s\nsize:     %s in %d files\nadded:    %s by %s\n", d.Name, d.State, lock.Printable(d.About, 1000), lock.Printable(d.Licence, 200), download.Bytes(d.Bytes), d.Files, d.Added.Format("2006-01-02"), lock.Printable(d.AddedBy, 170))
 		for _, s := range d.Sources {
 			fmt.Println("source:  ", s)
 		}
@@ -662,7 +679,7 @@ func datasetsCmd(args []string) int {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tSTATE\tSIZE\tFILES\tLICENCE\tABOUT")
 	for _, d := range answer.Datasets {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", d.Name, d.State, download.Bytes(d.Bytes), d.Files, d.Licence, d.About)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", d.Name, d.State, download.Bytes(d.Bytes), d.Files, lock.Printable(d.Licence, 200), lock.Printable(d.About, 1000))
 	}
 	tw.Flush()
 	if answer.Disk != nil {

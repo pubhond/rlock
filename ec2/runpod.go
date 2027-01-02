@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ const (
 	// because rlock was killed meanwhile.
 	setupLease  = 30 * time.Minute
 	podPatience = 10 * time.Minute
+	otherQueue  = 73
 )
 
 // podSettings is runpod.json, for one pod that rlock starts when there is work.
@@ -50,9 +52,10 @@ type podSettings struct {
 	MaxHourlyUSD  float64  `json:"max_hourly_usd"`
 
 	dir string
-	// mayCreate is set where a new pod is wanted. Looking at or cancelling a
-	// batch must never rent a machine that cannot hold it.
+	// mayCreate is set where the user starts the pod or sends it work. Looking at,
+	// collecting or cancelling a batch must never rent or wake one.
 	mayCreate bool
+	newWork   bool
 }
 
 // LoadRunPod reads runpod.json beside the global config.
@@ -96,7 +99,6 @@ type pod struct {
 	Status    string     `json:"status"`
 	Cost      float64    `json:"cost"` // per hour of running, shown when stopped too
 	StartedAt *time.Time `json:"startedAt"`
-	StopAt    *time.Time `json:"stopAt"`
 	SSH       struct {
 		Direct *struct {
 			Host     string `json:"host"`
@@ -325,19 +327,47 @@ func (p *podSettings) create(ctx context.Context, publicKey string) (*pod, error
 	return &made, p.save(made.ID, false)
 }
 
-func (p *podSettings) connection(found pod) connection {
-	direct := found.SSH.Direct
+// A stopped pod comes back with a new host key, so keys are kept per start.
+func (p *podSettings) knownHosts(found pod) string {
 	var started int64
 	if found.StartedAt != nil {
 		started = found.StartedAt.Unix()
 	}
-	// A stopped pod comes back with a new host key, so keys are kept per start.
-	// The first one seen is trusted.
-	hosts := filepath.Join(p.dir, "hosts", found.ID+"-"+strconv.FormatInt(started, 10))
+	return filepath.Join(p.dir, "hosts", found.ID+"-"+strconv.FormatInt(started, 10)+".keys")
+}
+
+var podHostKey = regexp.MustCompile(`(?m)^(?:ssh|ecdsa)-[a-z0-9@.-]+ [A-Za-z0-9+/=]+`)
+
+func (p *podSettings) trust(ctx context.Context, found pod) error {
+	hosts := p.knownHosts(found)
+	if _, err := os.Stat(hosts); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var answer struct{ Stdout string }
+	body := map[string]any{"command": []string{"sh", "-c", "cat /etc/ssh/ssh_host_*_key.pub"}}
+	err := p.call(ctx, http.MethodPost, "/pods/"+found.ID+"/exec", body, &answer)
+	var known []byte
+	for _, key := range podHostKey.FindAllString(answer.Stdout, -1) {
+		known = fmt.Appendf(known, "%s %s\n", found.ID, key)
+	}
+	if err == nil && known == nil {
+		err = errors.New("it gave none")
+	}
+	if err != nil {
+		return fmt.Errorf("could not get the host key of pod %s from RunPod: %w", found.ID, err)
+	}
+	if err := os.WriteFile(hosts+".new", known, 0600); err != nil {
+		return err
+	}
+	return os.Rename(hosts+".new", hosts)
+}
+
+func (p *podSettings) connection(found pod) connection {
+	direct := found.SSH.Direct
 	return connection{
 		started: found.StartedAt,
 		host:    direct.Username + "@" + direct.Host, hourly: found.Cost, instanceType: cmpGPU(p), market: "on-demand",
-		options: []string{"-F", "/dev/null", "-T", "-i", filepath.Join(p.dir, "key"), "-p", strconv.Itoa(direct.Port), "-oIdentitiesOnly=yes", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=10", "-oServerAliveCountMax=3", "-oStrictHostKeyChecking=accept-new", "-oHostKeyAlias=" + found.ID, "-oUserKnownHostsFile=" + hosts},
+		options: []string{"-F", "/dev/null", "-T", "-i", filepath.Join(p.dir, "key"), "-p", strconv.Itoa(direct.Port), "-oIdentitiesOnly=yes", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=10", "-oServerAliveCountMax=3", "-oStrictHostKeyChecking=yes", "-oHostKeyAlias=" + found.ID, "-oUserKnownHostsFile=" + p.knownHosts(found)},
 	}
 }
 
@@ -364,6 +394,12 @@ if ! command -v rsync >/dev/null || ! command -v flock >/dev/null || ! command -
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsync util-linux python3 >/dev/null
 fi
 home=/workspace/rlock/%s
+for other in /workspace/rlock/*/queue; do
+  if %t && [ -d "$other" ] && [ "$other" != "$home/queue" ]; then
+    echo "[rlock] $other belongs to another machine. A job there could change what this machine gets back, so each machine needs a network volume of its own. If that machine no longer uses this one, remove its folder." >&2
+    exit %d
+  fi
+done
 mkdir -p "$home/queue" /workspace/rlock/cache /usr/local/lib/rlock
 ln -sfn "$home/queue" "$HOME/queue"
 cat >/usr/local/lib/rlock/worker.py.new <<'RLOCK_WORKER_PY'
@@ -387,7 +423,7 @@ for i in $(seq 30); do
 done
 tail -n 20 "$home/serve.log" >&2
 exit 1
-`, name, ec2scripts.Worker, int(size.VCPUs), int(size.Memory*1024), p.Jobs, p.IdleMinutes*60)
+`, name, p.newWork, otherQueue, ec2scripts.Worker, int(size.VCPUs), int(size.Memory*1024), p.Jobs, p.IdleMinutes*60)
 	cmd := exec.CommandContext(ctx, "ssh", slices.Concat(conn.options, []string{conn.host, "bash", "-s"})...)
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -469,12 +505,15 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 			fmt.Fprintf(os.Stderr, "[rlock] pod %s was made with image %s, not the one in runpod.json. A new pod takes the new settings: collect its results, then rlock runpod delete -force.\n", found.ID, found.Image)
 		}
 	}
-	deadline := time.Now().Add(podPatience)
+	deadline, told := time.Now().Add(podPatience), false
 	for {
 		switch found.Status {
 		case "EXITED", "ERROR":
 			if !start {
 				return none, "stopped", nil
+			}
+			if !p.mayCreate {
+				return none, "stopped", errors.New("the pod is stopped, and only rlock runpod start wakes it")
 			}
 			if !woken {
 				fmt.Fprintln(os.Stderr, "[rlock] starting RunPod pod", found.ID)
@@ -488,20 +527,32 @@ func (c Config) connectPod(ctx context.Context, start bool) (connection, string,
 				break
 			}
 			conn := p.connection(*found)
+			err := p.trust(ctx, *found)
 			if !start {
+				if err != nil {
+					return none, "", err
+				}
 				return conn, "running", nil
 			}
 			// The server for SSH can take a moment after the container is up.
-			err := p.bootstrap(ctx, conn, *found, podName(publicKey))
 			if err == nil {
-				// New work and a start move the stop time, and so does a pod that
-				// still has the short one of a start that was cut off.
-				if woken || p.mayCreate || found.StopAt != nil && time.Until(*found.StopAt) <= setupLease {
+				err = p.bootstrap(ctx, conn, *found, podName(publicKey))
+			}
+			if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == otherQueue {
+				return give(fmt.Errorf("the network volume of pod %s serves another machine", found.ID))
+			}
+			if err == nil {
+				// Only new work and a start move the stop time.
+				if p.mayCreate {
 					if err = p.lease(ctx, found.ID, time.Now().Add(time.Duration(p.MaxHours*float64(time.Hour)))); err != nil {
 						return give(fmt.Errorf("could not set when the pod stops: %w", err))
 					}
 				}
 				return conn, "running", p.save(found.ID, true)
+			}
+			if !told && time.Until(deadline) < podPatience-time.Minute {
+				told = true
+				fmt.Fprintf(os.Stderr, "[rlock] still waiting for pod %s: %v\n", found.ID, err)
 			}
 			if time.Now().After(deadline) {
 				return give(fmt.Errorf("could not set up the worker on pod %s: %w", found.ID, err))

@@ -158,24 +158,54 @@ func (r refusal) Error() string { return r.text }
 // ask runs one of the actions on a batch and returns what it printed. It sends
 // the script of this version along, so that a worker that was set up with an
 // older one can be asked too. words must be safe for a shell.
+const longestAnswer = 16 << 20
+
+var errLongAnswer = errors.New("the answer of the worker is too long")
+
+type answer struct {
+	text bytes.Buffer
+	full bool
+}
+
+func (a *answer) Write(p []byte) (int, error) {
+	if a.text.Len()+len(p) > longestAnswer {
+		a.full = true
+		return 0, io.ErrShortWrite
+	}
+	return a.text.Write(p)
+}
+
+func output(cmd *exec.Cmd) ([]byte, error) {
+	var data answer
+	cmd.Stdout = &data
+	err := cmd.Run()
+	if data.full {
+		return nil, errLongAnswer
+	}
+	return data.text.Bytes(), err
+}
+
 func (c connection) ask(ctx context.Context, words ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "ssh", slices.Concat(c.options, []string{c.host, "python3", "-I", "-B", "-"}, words)...)
 	cmd.Stdin = strings.NewReader(ec2scripts.Worker)
-	var said bytes.Buffer
+	var said answer
 	cmd.Stderr = &said
-	data, err := cmd.Output()
+	data, err := output(cmd)
+	if said.full {
+		return nil, errLongAnswer
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if exit.ExitCode() == 3 {
-			return nil, refusal{strings.TrimSpace(said.String())}
+			return nil, refusal{strings.TrimSpace(said.text.String())}
 		}
-		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(said.String()))
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(said.text.String()))
 	}
 	return data, err
 }
 
 // holders connects to the workers that hold a batch. With needed a stopped worker
-// is an error, and a stopped pod is woken; without, they are named instead.
+// or pod is an error; without, they are named instead.
 func (c Config) holders(ctx context.Context, id string, needed bool) (names []string, connections map[string]connection, stopped []string, err error) {
 	if !IsBatch(id) {
 		return nil, nil, nil, errors.New("invalid batch ID")
@@ -288,7 +318,7 @@ func (c Config) Logs(ctx context.Context, id string, lines int, out io.Writer) e
 
 func WakeHint(target string) string {
 	if target == "runpod" {
-		return "rlock job collect starts it and copies the results here"
+		return "Only the user starts it, with rlock runpod start"
 	}
 	return "Only the user starts it, with rlock ec2 start"
 }

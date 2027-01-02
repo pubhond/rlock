@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,6 +42,7 @@ func newCrossing(t *testing.T, changes map[string]any) *crossing {
 		"bin/rsync": `#!/bin/sh
 for arg; do from=$to; to=$arg; done
 case "$to" in
+ --version) ;;
  rlock@*) test -z "$(cat "$FAKE_AWS/no-upload" 2>/dev/null)";;
  *) cp -R "$FAKE_AWS/results/." "$to";;
 esac
@@ -128,6 +130,18 @@ func TestRunning(t *testing.T) {
 				t.Errorf("Running = %v, want %v", ok, tc.want)
 			}
 		})
+	}
+}
+
+func TestNothingMovesWithAnOldRsync(t *testing.T) {
+	x := newCrossing(t, nil)
+	writeFiles(t, x.dir, map[string]string{"bin/rsync": "#!/bin/sh\necho 'rsync  version 3.2.7  protocol version 31'\n"})
+	_, err := x.send(t.Context())
+	if !errors.Is(err, ec2.ErrStays) || !strings.Contains(err.Error(), "rsync") {
+		t.Errorf("err = %v", err)
+	}
+	if n := x.called("ssh begin"); n != 0 {
+		t.Errorf("%d jobs were announced to the worker", n)
 	}
 }
 
@@ -286,26 +300,38 @@ func TestJobsTakePackagesAlong(t *testing.T) {
 type step = map[string]any
 
 func TestAttend(t *testing.T) {
+	const (
+		neverRan = `{"code":%d,"seconds":0}`
+		ran      = `{"code":%d,"seconds":2.5}`
+	)
 	for name, tc := range map[string]struct {
 		follow []step
 		world  map[string]any
 		code   any
+		result string
 		want   int
 		back   bool
 		out    string
 	}{
-		"passes":                      {follow: []step{{"text": "one\ntwo\n"}}, code: 0, out: "one\ntwo\n"},
-		"fails":                       {follow: []step{{"text": "one\n"}}, code: 3, want: 3, out: "one\n"},
-		"the connection drops":        {follow: []step{{"text": "one\ntw", "exit": 255}, {"text": "one\ntwo\nthree\n"}}, code: 0, out: "one\ntwo\nthree\n"},
-		"the worker goes away":        {follow: []step{{"text": "one\n", "exit": 255, "terminate": true}}, code: 0, back: true, out: "one\n"},
-		"a program is missing":        {follow: []step{{"text": "not found\n"}}, code: 127, back: true, out: "not found\n"},
-		"the worker could not run it": {follow: []step{{"text": ""}}, code: 125, back: true},
-		"it never got its turn":       {follow: []step{{"text": ""}}, code: 75, back: true},
-		"cancelled by its ID":         {follow: []step{{"text": ""}}, code: 130, want: 130},
-		"cancelled by down":           {follow: []step{{"text": ""}}, code: 130, world: map[string]any{"status": map[string]any{"carries": true, "draining": true}}, back: true},
+		"passes":                     {follow: []step{{"text": "one\ntwo\n"}}, code: 0, out: "one\ntwo\n"},
+		"fails":                      {follow: []step{{"text": "one\n"}}, code: 3, want: 3, out: "one\n"},
+		"the connection drops":       {follow: []step{{"text": "one\ntw", "exit": 255}, {"text": "one\ntwo\nthree\n"}}, code: 0, out: "one\ntwo\nthree\n"},
+		"the worker goes away":       {follow: []step{{"text": "one\n", "exit": 255, "terminate": true}}, code: 0, back: true, out: "one\n"},
+		"the command ends with 127":  {follow: []step{{"text": "not found\n"}}, code: 127, result: ran, want: 127, out: "not found\n"},
+		"the command ends with 125":  {follow: []step{{"text": ""}}, code: 125, result: ran, want: 125},
+		"the command ends with 75":   {follow: []step{{"text": ""}}, code: 75, result: ran, want: 75},
+		"nothing says what happened": {follow: []step{{"text": ""}}, code: 125, want: 125},
+		"the command is not there":   {follow: []step{{"text": ""}}, code: 125, result: neverRan, back: true},
+		"it is too large for it":     {follow: []step{{"text": ""}}, code: 2, result: neverRan, back: true},
+		"it never got its turn":      {follow: []step{{"text": ""}}, code: 75, result: neverRan, back: true},
+		"cancelled by its ID":        {follow: []step{{"text": ""}}, code: 130, result: neverRan, want: 130},
+		"cancelled by down":          {follow: []step{{"text": ""}}, code: 130, world: map[string]any{"status": map[string]any{"carries": true, "draining": true}}, back: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := newCrossing(t, map[string]any{"follow": tc.follow, "test_code": tc.code})
+			if tc.result != "" {
+				writeFiles(t, x.dir, map[string]string{"results/main/result.json": fmt.Sprintf(tc.result, tc.code)})
+			}
 			sent, err := x.send(t.Context())
 			if err != nil {
 				t.Fatal(err)

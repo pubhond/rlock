@@ -50,10 +50,14 @@ func (h Handler) Handle(r io.Reader, w io.Writer) error {
 	if in.ToolName != "Bash" || in.ToolInput.Command == "" {
 		return nil
 	}
-	if match.StartsWorker(in.ToolInput.Command) {
-		decision, reason := "ask", "rlock: this starts an EC2 worker, which costs money for as long as it is up. Only the user decides that. Agents never start one by themselves, however long the queue is."
+	if target := match.PaidStart(in.ToolInput.Command); target != "" {
+		what, thing := "this starts an EC2 worker, which costs money for as long as it is up", "worker"
+		if target == "runpod" {
+			what, thing = "this rents or starts a RunPod pod, which costs money for as long as it runs", "pod"
+		}
+		decision, reason := "ask", "rlock: "+what+". Only the user decides that. Agents never start one by themselves, however long the queue is."
 		if in.TurnID != "" {
-			decision, reason = "deny", reason+" If the user wants a worker, ask them to run it themselves in a terminal."
+			decision, reason = "deny", reason+" If the user wants a "+thing+", ask them to run it themselves in a terminal."
 		}
 		return json.NewEncoder(w).Encode(output{HookSpecificOutput: specific{
 			HookEventName:            "PreToolUse",
@@ -119,7 +123,7 @@ func Wrap(command string) string {
 func WrapResource(command, resource string) string {
 	prefix := "rlock run "
 	if resource != "" {
-		prefix += "-resource " + resource + " "
+		prefix += "-resource " + match.Join([]string{resource}) + " "
 	}
 	first, _, _ := strings.Cut(command, " ")
 	if !strings.ContainsAny(command, "\"'$`\\|&;<>(){}*?[]~!#\n") && !assignRe.MatchString(first) {

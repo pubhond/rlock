@@ -17,12 +17,12 @@ While the worker is up, a job of an approved project that waits for the `heavy` 
 | **Goes along** | The checkout, and scripts and other files outside it that the command names, such as in `/tmp`. Paths are translated both ways |
 | **Comes back** | Created and changed files, except those that Git ignores. A file that changed here meanwhile is left alone, and the worker's version is kept with the results. So are files that configure an agent or an editor, and [a few others](../../docs/pc.md#files-and-environment). rlock prints the name of every file that it writes. Files that the job deleted stay here |
 | **Stays here** | Jobs that need Git history, Go jobs that need a private module (`go env GOPRIVATE`) that is not vendored and that you do not [send along](#private-packages), commits, `gh` or a container on this machine, jobs that use a path such as `/tmp/out` inside a container, programs that the worker lacks, everything that `remote.json` keeps off the PC, jobs that get something on standard input, jobs behind another one of the same worktree, and jobs with `-alone`, `-must-finish`, `-resource`, `-detach` or `-target here` |
-| **Comes back to the queue** | A job whose worker disappears, that `down` cancels, or that misses a program there. It gets its old place |
+| **Comes back to the queue** | A job whose worker disappears, that `down` cancels, or that the worker could not start, such as when the command itself is not there. It gets its old place. A job that ran keeps its exit code, also 75, 125 or 127, and does not run again by itself |
 
 - `-target here` keeps a job here. `-target local` only rules out the PC, so such a job can move too. `"targets": {"ec2": {"allow": false}}` in `config.json` stops all moves.
 - The project needs an entry in [`remote.json`](../../docs/configuration.md#remotejson), because that file says what may be uploaded. Without a PC, leave out `host`: `{"projects": {"/absolute/path/to/approved/git/checkout": {"exclude": ["private"]}}}`.
 - `-needs cores=4,mem=3g` gives rlock the size of the job. Without it, rlock uses earlier runs, else 4 cores and 8 GB, or 8 cores and 16 GB for browser tests.
-- Environment variables do not go along, except those in `forward_env` of the project. List a variable in `local_env` to keep jobs here while it is set.
+- Environment variables do not go along, except those in `forward_env` of the project. List a variable in `local_env` to keep jobs here while it is set. The worker removes the values when the job ends. Until then, other jobs on that worker can read them.
 - A job that needs a service on this machine, such as a database on `localhost`, fails there. Keep it here with `-target here` or a `local` pattern in `remote.json`.
 - Login files and hidden folders in your home folder never go along. A job that names one stays here.
 - **When the disk fills up**, the worker makes room by itself. Below 20 GB it removes Go build results that no job used in the last 2 hours, oldest first. Below 5 GB no other job starts there until a running one ends, and no job moves there. If no job runs, it also removes the other build results, the containers that jobs left running and what Docker does not use. Results that were not collected stay. A job that failed meanwhile says in its log that the disk was full.
@@ -43,7 +43,7 @@ A worker has no login for your private repositories or registries, and it should
 }
 ```
 
-- **Go:** `send_go_modules` takes patterns as in `GOPRIVATE`. rlock copies the versions that `go.mod` and `go.sum` name from the module cache of this machine, and Go on the worker reads them from there through `GOPROXY`. Your `go.mod` stays as it is, and Go still checks `go.sum`. If a version is not in the cache, run `go mod download` first.
+- **Go:** `send_go_modules` takes patterns as in `GOPRIVATE`. rlock copies the versions that `go.mod` and `go.sum` name from the module cache of this machine, and Go on the worker reads them from there through `GOPROXY`. Your `go.mod` stays as it is, and Go still checks `go.sum`. A line with `.`, `..`, `!`, a backslash or an empty part in a module path or version is left out. If a version is not in the cache, run `go mod download` first.
 - **Everything else:** `send_folders` sends a folder with every job and sets a variable to the place of the copy. Use the variable that your package manager reads, and keep the folder small:
 
 | Tool | Variable | Folder with |
@@ -66,10 +66,15 @@ A worker has no login for your private repositories or registries, and it should
 | 40 minutes without a job | The worker deletes itself, in case this machine was asleep |
 | 30 minutes before the end of `-hours` | No new jobs. The worker goes as soon as it is empty |
 | 15 minutes before the end | Jobs that still run are cancelled and reported as lost, with the command to send them again |
+| The end of `-hours` | This machine deletes the worker through AWS, also if it does not answer or refuses. Results that were not collected are lost and listed |
 | You are signed out of AWS | Results are still collected and the worker deletes itself. A notification asks you to sign in, so that the security group can go too |
 
-- `rlock ec2 down` refuses while jobs run or wait there. `-force` cancels them. It also deletes a worker that does not answer or whose results cannot be fetched, and lists the jobs that are lost.
-- The snapshot holds downloads only: npm, Playwright browsers, Go modules, Docker images that were pulled, and the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint, buf, pnpm and agent-browser). A new worker installs those tools only if the snapshot lacks them or the versions in `tools.sh` changed. The disk it is made of never held project files or [private packages](#private-packages) that rlock sent. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
+- Before the end of `-hours`, `rlock ec2 down` refuses while jobs run or wait there, and keeps a worker that does not answer. `-force` cancels the jobs. It also deletes a worker that does not answer, refuses or hangs, or whose results cannot be fetched, and lists the jobs that are lost.
+- rlock waits at most 10 minutes for a worker to stop its jobs and hand over the results. Before the end of `-hours` it then tries again later, and what has arrived is kept.
+- The worker also has a timer of its own, but a job can cancel it. The limit is certain only while this machine is awake and signed in to AWS.
+- The snapshot holds downloads only: npm, Playwright browsers, Go modules and Docker images that were pulled. Jobs can change them, so read [what that means](../../SECURITY.md#what-rlock-does-not-protect-against). The disk it is made of never held project files or [private packages](#private-packages) that rlock sent. An image of your own that a job pulled from or pushed to a registry counts as pulled, so it is in the snapshot too. It is the only thing that stays.
+- Every new worker installs the tools of [`tools.sh`](tools.sh) (Terraform, uv, Copier, ShellCheck, actionlint, buf, pnpm, agent-browser and Gremlins) as root, in `/usr/local`, which the account of the jobs cannot write. Node, Go and golangci-lint come the same way. If they cannot be downloaded, `rlock ec2 up` says so and the worker starts without them.
+- A program that a job installs with `npm install -g` comes first, and only for that job. One from `go install` is found after the tools and the system programs: to run another version of a tool, name it in full, as in `"$(go env GOPATH)/bin/actionlint"`.
 - The system `python3` of a worker has `openpyxl`, for tests that read or write Excel files.
 - The log of the clean-up is `~/.local/state/rlock/ec2-cleanup.log`.
 

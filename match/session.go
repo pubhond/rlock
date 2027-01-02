@@ -13,7 +13,7 @@ import (
 var threadID = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
 
 func InProject(dir string) bool {
-	return FindUp(dir, ".git") != "" || FindUp(dir, ProjectFile) != ""
+	return FindUp(dir, ".git") != "" || findProject(dir) != ""
 }
 
 func SessionDir() string {

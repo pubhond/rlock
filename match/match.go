@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+
+	"github.com/pubhond/rlock/lock"
 )
 
 const (
@@ -88,6 +92,7 @@ type Config struct {
 	// Targets turns targets of rlock run off, and says what each is for.
 	Targets map[string]Target `json:"targets,omitempty"`
 	Draw    DrawPatterns      `json:"draw,omitzero"`
+	Refused string
 }
 
 type DrawPatterns struct {
@@ -147,7 +152,10 @@ func GlobalPath() string {
 
 func Load(globalPath, cwd string) (Config, error) {
 	cfg := Builtin()
-	projectPath := FindUp(cwd, ProjectFile)
+	projectPath, skipped := nearestProject(cwd)
+	if skipped != "" {
+		cfg.Refused = fmt.Sprintf("%q is not used, because it must be a regular file that belongs to you or root and that not everyone can write", skipped)
+	}
 	for _, p := range []string{globalPath, projectPath} {
 		if p == "" {
 			continue
@@ -190,8 +198,12 @@ func Load(globalPath, cwd string) (Config, error) {
 		cfg.MustFinishExtra = cmp.Or(layer.MustFinishExtra, cfg.MustFinishExtra)
 		cfg.FillGaps = cmp.Or(layer.FillGaps, cfg.FillGaps)
 		cfg.ShareWorktrees = append(cfg.ShareWorktrees, layer.ShareWorktrees...)
-		if layer.Resource != "" {
+		switch {
+		case layer.Resource == "":
+		case lock.ValidName(layer.Resource):
 			cfg.Resource = layer.Resource
+		default:
+			cfg.Refused = fmt.Sprintf("%s: resource %q is not a valid lock name, so it is not used", p, layer.Resource)
 		}
 		if p == projectPath && layer.Project != "" {
 			cfg.Project = layer.Project
@@ -218,6 +230,57 @@ func FindUp(dir, name string) string {
 	return ""
 }
 
+func findProject(dir string) string {
+	found, _ := nearestProject(dir)
+	return found
+}
+
+func nearestProject(dir string) (found, skipped string) {
+	for dir != "" {
+		p := filepath.Join(dir, ProjectFile)
+		if trustedFile(p) {
+			return p, skipped
+		}
+		if _, err := os.Lstat(p); err == nil && skipped == "" {
+			skipped = p
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir || repositoryTop(dir) {
+			break
+		}
+		dir = parent
+	}
+	return "", skipped
+}
+
+func trustedFile(p string) bool {
+	named, err := os.Lstat(p)
+	if err != nil || !trustedOwner(named) {
+		return false
+	}
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o002 == 0 && trustedOwner(info)
+}
+
+func trustedOwner(info fs.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && (stat.Uid == 0 || int(stat.Uid) == os.Geteuid())
+}
+
+func repositoryTop(dir string) bool {
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+		return false
+	}
+	main, linked := mainWorktree(dir)
+	return !linked || !strictlyWithin(dir, main)
+}
+
+func strictlyWithin(dir, parent string) bool {
+	dir, dirErr := filepath.EvalSymlinks(dir)
+	parent, parentErr := filepath.EvalSymlinks(parent)
+	return dirErr == nil && parentErr == nil && dir != parent && inside(dir, parent)
+}
+
 type Identity struct {
 	Project  string
 	Worktree string
@@ -233,7 +296,7 @@ func Identify(cwd string, cfg Config) Identity {
 		if root != main || filepath.Base(root) != id.Project {
 			id.Worktree = filepath.Base(root)
 		}
-	} else if p := FindUp(cwd, ProjectFile); p != "" {
+	} else if p := findProject(cwd); p != "" {
 		id.Project = filepath.Base(filepath.Dir(p))
 	} else {
 		id.Project = filepath.Base(cwd)
@@ -624,31 +687,17 @@ func unquote(s string) string {
 	return b.String()
 }
 
-var heredocStart = regexp.MustCompile(`<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)['"]?`)
-
 func stripHeredocs(command string) string {
 	if !strings.Contains(command, "<<") {
 		return command
 	}
-	var kept []string
-	var delim string
-	var dash bool
-	for line := range strings.SplitSeq(command, "\n") {
-		if delim != "" {
-			body := line
-			if dash {
-				body = strings.TrimLeft(line, "\t")
-			}
-			if body == delim {
-				delim = ""
-			}
-			continue
-		}
-		kept = append(kept, line)
-		if m := heredocStart.FindStringSubmatch(line); m != nil && !strings.Contains(line, "<<<") {
-			delim = m[2]
-			dash = strings.Contains(m[0], "<<-")
-		}
+	r, _ := readShell(command)
+	var kept strings.Builder
+	from := 0
+	for _, body := range r.bodies {
+		kept.WriteString(command[from:body[0]])
+		from = body[1]
 	}
-	return strings.Join(kept, "\n")
+	kept.WriteString(command[from:])
+	return strings.TrimSuffix(kept.String(), "\n")
 }

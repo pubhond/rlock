@@ -398,7 +398,7 @@ func whoMoved(before, now []lock.Info) []string {
 	reasons, stay := map[string]int{}, 0
 	for _, q := range now {
 		if slices.ContainsFunc(before, func(b lock.Info) bool { return b.PID == q.PID }) {
-			reasons[cmp.Or(q.Stays, "it does not say, so an older rlock may have started it")]++
+			reasons[cmp.Or(lock.Printable(q.Stays, 500), "it does not say, so an older rlock may have started it")]++
 			stay++
 		}
 	}

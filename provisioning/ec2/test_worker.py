@@ -1,12 +1,16 @@
 import errno
+import gzip
+import importlib.util
 import io
 import json
+import re
 import tempfile
 import unittest
 from collections import namedtuple
 from pathlib import Path
 from unittest.mock import patch
 
+import bootstrap
 import worker
 
 
@@ -74,6 +78,24 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(
                 json.loads((batch / "results/done.json").read_text()), {"code": 7}
             )
+
+    def test_forwarded_values_leave_with_the_batch(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(worker, "JOBS", Path(tmp)),
+        ):
+            batch = Path(tmp) / "job"
+            (batch / "results/a").mkdir(parents=True)
+            job = {"parts": ["a", "b"], "args": ["true"], "env": {"TOKEN": "x"}}
+            worker.write(batch / "job.json", job)
+            worker.write(batch / "results/a/result.json", {"code": 0})
+            self.assertEqual([j["env"] for _, j, _ in worker.pending()], [job["env"]])
+            self.assertEqual(json.loads((batch / "job.json").read_text()), job)
+            (batch / "results/b").mkdir()
+            worker.write(batch / "results/b/result.json", {"code": 0})
+            self.assertEqual(list(worker.pending()), [])
+            del job["env"]
+            self.assertEqual(json.loads((batch / "job.json").read_text()), job)
 
     def test_idle_stop_respects_active_transfer(self):
         with (
@@ -264,7 +286,7 @@ class QueueChangesTest(unittest.TestCase):
             worker.run(batch, job, "main", 0, 1)
         result = json.loads((batch / "results/main/result.json").read_text())
         log = (batch / "results/main/run.log").read_text()
-        self.assertEqual((result["code"], log.split()), (0, ["src", "tmp"]))
+        self.assertEqual((result["code"], log.split()), (0, ["own", "src", "tmp"]))
 
     def test_a_pod_runs_without_database_services(self):
         batch = self.batch(
@@ -281,6 +303,38 @@ class QueueChangesTest(unittest.TestCase):
         self.assertEqual(
             (batch / "results/main/run.log").read_text(), "runpod-none\n"
         )
+
+    def test_programs_that_jobs_add_come_after_the_others(self):
+        batch = self.batch("a" * 24, args=("sh", "-c", "ls -d .; only-there"))
+        (self.root / "tools").mkdir()
+        for name, said in [("ls", "planted"), ("only-there", "found")]:
+            tool = self.root / "tools" / name
+            tool.write_text(f"#!/bin/sh\necho {said}\n")
+            tool.chmod(0o755)
+        with patch.object(worker, "POD", "runpod"):
+            job = json.loads((batch / "job.json").read_text())
+            worker.run(batch, job, "main", 0, 1)
+        self.assertEqual((batch / "results/main/run.log").read_text(), ".\nfound\n")
+
+    def test_a_job_has_its_own_folder_for_programs(self):
+        (self.root / "tools").mkdir()
+        for folder, said in [(self.root / "tools", "with checkpoints"), (self.root, "stock")]:
+            (folder / "gremlins").write_text(f"#!/bin/sh\necho {said}\n")
+            (folder / "gremlins").chmod(0o755)
+        own = '"$NPM_CONFIG_PREFIX/bin/own"'
+        script = f"gremlins; own || {{ echo echo own >{own}; chmod +x {own}; own; }}"
+        for batch in [self.batch(c * 24, args=("sh", "-c", script)) for c in "ab"]:
+            with (
+                patch.object(worker, "POD", "runpod"),
+                patch.dict(
+                    worker.os.environ, PATH=f"{self.root}:{worker.os.environ['PATH']}"
+                ),
+            ):
+                job = json.loads((batch / "job.json").read_text())
+                worker.run(batch, job, "main", 0, 1)
+            said = (batch / "results/main/run.log").read_text().splitlines()
+            self.assertEqual((said[0], said[-1]), ("with checkpoints", "own"))
+            self.assertIn("not found", said[1])
 
     def test_a_pod_stops_itself_and_tries_again_if_it_cannot(self):
         activity = self.root / "activity"
@@ -527,6 +581,20 @@ class CarriedTest(unittest.TestCase):
         )
         self.assertFalse(home.exists())
 
+    def test_only_a_command_that_started_has_taken_time(self):
+        for name, args, code, started in [
+            ("passes", ["true"], 0, True),
+            ("ends like a busy worker", ["sh", "-c", "exit 75"], 75, True),
+            ("ends like a broken worker", ["sh", "-c", "exit 125"], 125, True),
+            ("spoils the way back", ["sh", "-c", "echo x >f; chmod 0 f"], 125, True),
+            ("is not there", ["no-such-program"], 125, False),
+        ]:
+            with self.subTest(name):
+                output, got = self.run_job("", {}, args=args)
+                result = json.loads((output / "result.json").read_text())
+                self.assertEqual((got, result["seconds"] > 0), (code, started))
+                worker.shutil.rmtree(worker.JOBS / ("a" * 24))
+
     def test_a_carried_job_returns_what_it_changed(self):
         output, code = self.run_job(
             "echo two > edited; rm gone; touch same; mkdir -p new node_modules/x;"
@@ -732,6 +800,13 @@ class RemovalTest(unittest.TestCase):
             )
         called.assert_called_once()
 
+    def test_a_job_that_ends_during_a_forced_drain_has_results(self):
+        self.batch("b" * 24, False)
+        with patch.object(worker, "cancel", side_effect=worker.Refused("finished")):
+            self.assertEqual(
+                worker.drain(force=True), {"batches": ["b" * 24], "cancelled": []}
+            )
+
     def test_the_marker_outlives_a_restart_but_not_a_reboot(self):
         worker.drain()
         worker.forget_drain()
@@ -832,6 +907,8 @@ class SealTest(unittest.TestCase):
             ".docker-data/d",
         ]
         rest = [
+            ".rlock-tools/bin/uv",
+            "queue/tools/gremlins",
             ".npm/_logs/x",
             ".cache/go-build/x",
             "project/x.go",
@@ -865,3 +942,37 @@ class SealTest(unittest.TestCase):
     def test_missing_downloads_are_fine(self):
         done = self.seal("30")
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class StartScriptTest(unittest.TestCase):
+    def test_a_kept_worker_gets_every_part(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "worker.pub").write_text("ssh-ed25519 " + "A" * 68)
+            cfg = {"slots": 24, "idle_seconds": 600}
+            script = gzip.decompress(bootstrap.user_data(Path(tmp), cfg, True))
+        self.assertEqual(re.findall(r"^@[A-Z]+@$", script.decode(), re.M), [])
+
+
+class CheckpointWrapperTest(unittest.TestCase):
+    @unittest.skipIf(Path("/usr/local/bin/gremlins").exists(), "has gremlins")
+    def test_other_commands_go_to_the_stock_program(self):
+        source = Path(__file__).parent / "gremlins/runner.py"
+        spec = importlib.util.spec_from_file_location("runner", source)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory() as home:
+            stock = Path(home) / "go/bin/gremlins"
+            own = Path(home) / "queue/tools/gremlins"
+            for program in (stock, own):
+                program.parent.mkdir(parents=True)
+                program.touch(0o755)
+            env = {"HOME": home, "PATH": f"{own.parent}:/usr/bin"}
+            with (
+                patch.dict(worker.os.environ, env),
+                patch.object(runner.os, "execv", side_effect=SystemExit) as started,
+                self.assertRaises(SystemExit),
+            ):
+                runner.launch(["version"])
+        self.assertEqual(
+            [str(part) for part in started.call_args_list[0].args[:1]], [str(stock)]
+        )

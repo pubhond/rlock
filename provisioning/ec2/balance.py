@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -62,6 +63,15 @@ def finish(peers, journal):
     print(task["key"], task["src"], "->", task["dst"], len(task["parts"]), flush=True)
 
 
+def submitted(records, key, job):
+    try:
+        record = read(records / (key + ".json"))
+        root = hashlib.sha256(record["root"].encode()).hexdigest()[:24]
+        return job["snapshot"] == root and set(job["parts"]) <= set(record["parts"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def plan(states, peers, settings, routes):
     for dst, target in sorted(states.items(), key=lambda item: item[1]["queued"]):
         for src, source in sorted(states.items(), key=lambda item: -item[1]["queued"]):
@@ -76,6 +86,9 @@ def plan(states, peers, settings, routes):
                     continue
                 legacy = key in settings.get("legacy", [])
                 if not (job.get("movable") or legacy) or job.get("resource"):
+                    continue
+                sent = submitted(routes.parent.parent / "batches", key, job)
+                if not (sent or legacy):
                     continue
                 if any(
                     job["snapshot"] not in (peers[n]["projects"] or [])

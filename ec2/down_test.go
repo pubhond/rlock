@@ -479,7 +479,7 @@ func TestRetireKeepsResults(t *testing.T) {
 	if len(w.notices) != 1 {
 		t.Errorf("notices %q", w.notices)
 	}
-	w.now = w.now.Add(5*time.Hour + 46*time.Minute)
+	w.now = w.now.Add(pastLimit)
 	w.tidy()
 	w.clean()
 	if r, _, _ := w.record(jobA); !r.Lost {
@@ -773,7 +773,7 @@ func TestTidyInAnotherAccount(t *testing.T) {
 }
 
 func TestTidyTellsAboutAnOverdueWorker(t *testing.T) {
-	w := newRunning(t, map[string]any{"unreachable": true})
+	w := newRunning(t, map[string]any{"fail": map[string]string{"describe-instances": "UnauthorizedOperation"}})
 	w.now = w.now.Add(5*time.Hour + 50*time.Minute)
 	for _, want := range []int{0, 1, 1} {
 		if err := w.manager.Tidy(t.Context()); err == nil {
