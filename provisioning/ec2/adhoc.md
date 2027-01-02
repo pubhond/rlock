@@ -10,7 +10,7 @@ rlock ec2 down           # or leave it idle for 10 minutes
 
 ## Jobs that wait on this machine move there
 
-While the worker is up, a job of an approved project that waits for the `heavy` lock goes to the worker as soon as there is room for it. When the PC is busy and the worker has room, a new job goes to the worker too, instead of waiting for the PC. You see its output and exit code as usual, and the files that it creates or changes come back. `rlock status` says why a job stays.
+While the worker is up, a job of an approved project that waits for the `heavy` lock goes to the worker as soon as there is room for it. When the PC is busy and the worker has room, a new job goes to the worker too, instead of waiting for the PC. A job that already waits at the PC leaves the queue there for the worker, as long as it has not started. You see its output and exit code as usual, and the files that it creates or changes come back. `rlock status` says why a job stays.
 
 | | |
 |---|---|
@@ -62,7 +62,7 @@ A worker has no login for your private repositories or registries, and it should
 
 | When | What |
 |---|---|
-| 10 minutes without a job, or `rlock ec2 down` | This machine collects all results, copies the downloads to a blank disk, saves a snapshot of that disk and deletes the worker, its disks and the security group |
+| 10 minutes without a job (`idle_minutes` in `ec2-adhoc.json`, from 5 to 30), or `rlock ec2 down` | This machine collects all results, copies the downloads to a blank disk, saves a snapshot of that disk and deletes the worker, its disks and the security group |
 | 40 minutes without a job | The worker deletes itself, in case this machine was asleep |
 | 30 minutes before the end of `-hours` | No new jobs. The worker goes as soon as it is empty |
 | 15 minutes before the end | Jobs that still run are cancelled and reported as lost, with the command to send them again |

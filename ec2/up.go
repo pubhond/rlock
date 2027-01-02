@@ -113,13 +113,13 @@ func (m Manager) Up(ctx context.Context, hours int) error {
 	if err := m.Agent.Install(); err != nil {
 		return errors.Join(fmt.Errorf("the job that removes the worker could not be installed, so nothing was started. If this is a sandbox, run rlock ec2 up in your own terminal: %w", err), m.Agent.Remove())
 	}
-	s := &state{Phase: phaseLaunch, ID: newID(), Launched: m.Now(), Until: m.Now().Add(time.Duration(hours) * time.Hour)}
+	s := &state{Phase: phaseLaunch, ID: newID(), Idle: settings.Idle, Launched: m.Now(), Until: m.Now().Add(time.Duration(hours) * time.Hour)}
 	if err := m.start(ctx, c, settings, s, hours); err != nil {
 		m.say("starting the worker failed, removing what was made")
 		return errors.Join(err, m.abandon(context.WithoutCancel(ctx), c, s, ""))
 	}
 	m.say("ready after %s", m.Now().Sub(s.Launched).Round(time.Second))
-	m.Notify(fmt.Sprintf("An EC2 worker is up for $%.2f an hour. It is deleted after 10 idle minutes, or at %s.", s.Hourly, s.Until.Local().Format("15:04")))
+	m.Notify(fmt.Sprintf("An EC2 worker is up for $%.2f an hour. It is deleted after %d idle minutes, or at %s.", s.Hourly, int(s.idleLimit().Minutes()), s.Until.Local().Format("15:04")))
 	return nil
 }
 
@@ -175,7 +175,7 @@ func (m Manager) start(ctx context.Context, c Config, settings Settings, s *stat
 		return err
 	}
 	c.Instance, c.Hourly, c.Adhoc = s.Instance, s.Hourly, &Adhoc{Launched: s.Launched, Until: s.Until}
-	m.say("%s in %s, $%.2f an hour, deleted after 10 idle minutes or %d hours", used.kind, used.zone, s.Hourly, hours)
+	m.say("%s in %s, $%.2f an hour, deleted after %d idle minutes or %d hours", used.kind, used.zone, s.Hourly, int(s.idleLimit().Minutes()), hours)
 	if err := m.awaitReady(ctx, c, s); err != nil {
 		return err
 	}

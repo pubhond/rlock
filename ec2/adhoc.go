@@ -50,6 +50,7 @@ type Settings struct {
 	VPC      string   `json:"vpc"`
 	Types    []string `json:"types"`
 	Slots    int      `json:"slots"`
+	Idle     int      `json:"idle_minutes"`
 	Projects []string `json:"projects"`
 }
 
@@ -77,6 +78,8 @@ func LoadSettings(global string) (Settings, error) {
 		err = errors.New("types must name at least one instance type")
 	case s.Slots < 1 || s.Slots > 32:
 		err = errors.New("slots must be from 1 to 32")
+	case s.Idle != 0 && (s.Idle < 5 || s.Idle > 30):
+		err = errors.New("idle_minutes must be from 5 to 30")
 	}
 	for arch, image := range s.AMI {
 		if arch != archX86 && arch != archARM || image == "" {

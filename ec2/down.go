@@ -186,7 +186,7 @@ func (m Manager) tidy(ctx context.Context, c Config, s *state) error {
 		if err != nil {
 			return err
 		}
-		if !empty || idle < idleLimit && left > noNewJobs {
+		if !empty || idle < s.idleLimit() && left > noNewJobs {
 			return nil
 		}
 	}
@@ -260,11 +260,11 @@ func (c connection) idleness(ctx context.Context) (empty bool, idle time.Duratio
 	return s.Running == 0 && s.Queued == 0, idle, nil
 }
 
-func (s *Status) adhocEnd() {
+func (s *Status) adhocEnd(idle time.Duration) {
 	if s.IdleSeconds == 0 {
 		return
 	}
-	limit := int(idleLimit.Seconds())
+	limit := int(idle.Seconds())
 	if s.StopAt > 0 {
 		s.StopAt -= float64(s.IdleSeconds - limit)
 	}

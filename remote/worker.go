@@ -49,12 +49,16 @@ type Job struct {
 	ShmSize string            `json:",omitempty"`
 	Caches  []string          `json:",omitempty"`
 	Vars    map[string]string `json:",omitempty"`
+
+	Leave     func(context.Context) bool `json:"-"`
+	Withdrawn func() bool                `json:"-"`
 }
 
 const (
-	baseCache  = ".cache/rlock/base"
-	driveLimit = 5 << 30
-	cancelWait = 25 * time.Second
+	withdrawFile = "withdraw"
+	baseCache    = ".cache/rlock/base"
+	driveLimit   = 5 << 30
+	cancelWait   = 25 * time.Second
 )
 
 var (
@@ -232,6 +236,10 @@ func Worker(args []string, run func(Job) history.Run) error {
 			if tracked {
 				go remind(dir, finished)
 			}
+			job.Withdrawn = func() bool {
+				_, err := os.Stat(filepath.Join(dir, withdrawFile))
+				return err == nil
+			}
 			rec = run(job)
 			close(finished)
 			abandoned = <-left
@@ -303,6 +311,8 @@ func Worker(args []string, run func(Job) history.Run) error {
 			return errors.New("invalid worker pid")
 		}
 		return syscall.Kill(-pid, syscall.SIGINT)
+	case "withdraw":
+		return os.WriteFile(filepath.Join(dir, withdrawFile), nil, 0600)
 	case "clean":
 		for tries := 0; ; tries++ {
 			if !living(dir) {

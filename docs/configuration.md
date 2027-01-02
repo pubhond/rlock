@@ -198,6 +198,7 @@ For [an EC2 worker for a few hours](../provisioning/ec2/adhoc.md), which you sta
 - **`vpc`** (ID): the network. It needs default public subnets. Example: `"vpc-REPLACE"`
 - **`types`** (list of instance types): what may be rented. rlock takes the cheapest of those that AWS has most room for. Example: `["c7i.8xlarge", "c7a.8xlarge"]`
 - **`slots`** (number from 1 to 32): how many jobs may run at once for each 32 processor threads. Example: `24`
+- **`idle_minutes`** (number from 5 to 30, default `10`): the worker is deleted after this long without a job. It counts for workers that start after the change. Example: `20`
 - **`projects`** (list of full paths): the Git checkouts that may be sent. Each also needs an entry in `remote.json`. Example: `["/home/me/code/example"]`
 
 ## ec2.json

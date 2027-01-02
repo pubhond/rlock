@@ -69,6 +69,14 @@ type state struct {
 	Cancelled []string  `json:"cancelled,omitempty"`
 	Test      string    `json:"test,omitempty"`
 	Told      []string  `json:"told,omitempty"`
+	Idle      int       `json:"idle_minutes,omitempty"`
+}
+
+func (s *state) idleLimit() time.Duration {
+	if s == nil || s.Idle == 0 {
+		return idleLimit
+	}
+	return time.Duration(s.Idle) * time.Minute
 }
 
 func (m Manager) say(format string, args ...any) {

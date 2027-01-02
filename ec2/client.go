@@ -145,7 +145,8 @@ func (c Config) workerStatus(ctx context.Context) (Status, error) {
 		s.Uptime = time.Since(*conn.started).Seconds()
 	}
 	if c.Adhoc != nil {
-		s.adhocEnd()
+		worker, _ := loadState(c.dir)
+		s.adhocEnd(worker.idleLimit())
 	}
 	s.Spend = s.Uptime * s.Hourly / 3600
 	return s, nil

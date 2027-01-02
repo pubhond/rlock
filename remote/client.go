@@ -68,6 +68,7 @@ type Plan struct {
 var (
 	ErrUnavailable = errors.New("not reachable")
 	ErrNotSent     = errors.New("could not send the job")
+	ErrWithdrawn   = errors.New("the job left the queue there")
 )
 
 var validHost = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
@@ -402,7 +403,10 @@ func (p Plan) Run(ctx context.Context, job Job) (history.Run, error) {
 	if err == nil {
 		restore := func(line string) string { return p.bundle.restore(line, home) }
 		stdout, stderr := &lineWriter{to: os.Stdout, fix: restore}, &lineWriter{to: os.Stderr, fix: restore}
+		asking, stopAsking := context.WithCancel(ctx)
+		go p.withdraw(asking, id, job.Leave)
 		lost, err = p.attend(ctx, id, stdout, stderr)
+		stopAsking()
 		stdout.Flush()
 		stderr.Flush()
 	}
@@ -424,6 +428,10 @@ func (p Plan) Run(ctx context.Context, job Job) (history.Run, error) {
 	if err != nil {
 		return rec, fmt.Errorf("%s: %w", goneMessage(id, p.Host, lost, p.Detachable), err)
 	}
+	if rec.Outcome == history.Withdrawn {
+		cleanup = true
+		return history.Run{}, ErrWithdrawn
+	}
 	collectCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer stop()
 	returned := p.bringBack(collectCtx, id, home, shipped)
@@ -435,6 +443,14 @@ func (p Plan) Run(ctx context.Context, job Job) (history.Run, error) {
 		return rec, fmt.Errorf("the job finished on %s with exit code %d, but not every file it changed was copied back: %w", p.Host, rec.ExitCode, returned)
 	}
 	return rec, nil
+}
+
+func (p Plan) withdraw(ctx context.Context, id string, leave func(context.Context) bool) {
+	if leave != nil && leave(ctx) {
+		ask := p.command(ctx, "withdraw", id)
+		ask.Stderr = nil
+		_ = ask.Run()
+	}
 }
 
 func (p Plan) stopped(id string, wait time.Duration) (history.Run, error) {
