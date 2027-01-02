@@ -10,7 +10,7 @@ rlock ec2 down           # or leave it idle for 10 minutes
 
 ## Jobs that wait on this machine move there
 
-While the worker is up, a job of an approved project that waits for the `heavy` lock goes to the worker as soon as there is room for it. You see its output and exit code as usual, and the files that it creates or changes come back. `rlock status` says why a job stays.
+While the worker is up, a job of an approved project that waits for the `heavy` lock goes to the worker as soon as there is room for it. When the PC is busy and the worker has room, a new job goes to the worker too, instead of waiting for the PC. You see its output and exit code as usual, and the files that it creates or changes come back. `rlock status` says why a job stays.
 
 | | |
 |---|---|

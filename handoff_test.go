@@ -83,6 +83,8 @@ esac
 		"bin/ssh": `#!/bin/sh
 for last; do :; done
 case "$*" in
+ *\ pc\ *status\ -json) cat "$STUB/pc";;
+ *\ pc\ *) echo pc >> "$STUB/calls"; exit 9;;
  *rlock-worker\ status) echo status >> "$STUB/calls"; cat "$STUB/status";;
  *rlock-worker\ begin*) echo begin >> "$STUB/calls";;
  *rlock-worker\ submit*) echo submit >> "$STUB/calls"; cat > "$STUB/job.json"; test -e "$STUB/after" && cp "$STUB/after" "$STUB/status"; :;;
@@ -273,6 +275,57 @@ func TestWaitingRunMoves(t *testing.T) {
 			}
 			if q := s.queue(); len(q) != 0 {
 				t.Errorf("queue = %+v", q)
+			}
+		})
+	}
+}
+
+func TestBusyPC(t *testing.T) {
+	t.Parallel()
+	const allowed = `{"targets":{"pc":{"allow":true}}}`
+	busy := `[{"resource":"heavy","holder":{"pid":1,"project":"other"},"queue":[{"pid":2,"project":"other"}]}]`
+	for name, tc := range map[string]struct {
+		args   []string
+		pc     string
+		files  map[string]string
+		config map[string]string
+		want   string
+	}{
+		"jobs wait there":        {pc: busy, want: "submit"},
+		"a job runs there":       {pc: `[{"resource":"heavy","holder":{"pid":1,"project":"other"}}]`, want: "submit"},
+		"free":                   {pc: `[]`, want: "pc"},
+		"asked for":              {args: []string{"-target", "pc"}, pc: busy, want: "pc"},
+		"no room on EC2":         {pc: busy, files: map[string]string{"status": strings.Replace(roomy, `"running":0`, `"running":4`, 1)}, want: "pc"},
+		"a program is not there": {pc: busy, files: map[string]string{"tools": "bash\n"}, want: "pc"},
+		"EC2 is off":             {pc: busy, config: map[string]string{"config.json": `{"targets":{"pc":{"allow":true},"ec2":{"allow":false}}}`}, want: "pc"},
+		"no worker":              {pc: busy, config: map[string]string{"ec2/adhoc.json": `{}`, "ec2.json": `{}`}, want: "pc"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t)
+			s.env = append(s.env, "RLOCK_TEST_FREE_GB=1")
+			defer s.hold()()
+			s.write(s.home+"/.config/rlock", map[string]string{"config.json": allowed})
+			s.write(s.home+"/.config/rlock", tc.config)
+			s.write(s.stub, map[string]string{"pc": tc.pc})
+			s.write(s.stub, tc.files)
+			c := s.run(append(tc.args, "--", "sh", "-c", "echo ran here")...)
+			s.until("is sent away", func() bool {
+				return slices.Contains(s.calls(), "pc") || slices.Contains(s.calls(), "submit")
+			})
+			calls := s.calls()
+			first := slices.IndexFunc(calls, func(c string) bool { return c == "pc" || c == "submit" })
+			if calls[first] != tc.want {
+				t.Errorf("calls = %q, want %q first\n%s", calls, tc.want, c.err.String())
+			}
+			if tc.want != "submit" {
+				return
+			}
+			if code := s.ends(c); code != 0 || c.out.String() != "ran there\n" {
+				t.Errorf("exit code %d, output %q\n%s", code, c.out.String(), c.err.String())
+			}
+			if said := c.err.String(); !strings.Contains(said, "pc is busy") || strings.Contains(said, "running on this machine because") {
+				t.Errorf("says %q", said)
 			}
 		})
 	}

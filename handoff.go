@@ -198,6 +198,42 @@ func (m *mover) pack(worker *ec2.Worker) (string, error) {
 	return "", nil
 }
 
+func (m *mover) lacks(ctx context.Context, worker *ec2.Worker) ([]string, error) {
+	names := slices.DeleteFunc(programs(append([]string{m.args[0], m.command}, m.carry.Shell()...)...), func(name string) bool {
+		_, err := exec.LookPath(name)
+		return err != nil
+	})
+	list := worker.Instance + " " + strings.Join(names, " ")
+	if m.has == list {
+		return nil, nil
+	}
+	lacks, err := worker.Lacks(ctx, names)
+	if err == nil && len(lacks) == 0 {
+		m.has = list
+	}
+	return lacks, err
+}
+
+func (m *mover) beats(ctx context.Context, plan remote.Plan, resource string) bool {
+	worker, ok := ec2.Running(match.GlobalPath(), time.Now())
+	if !ok || m.stays != "" || hasInput(os.Stdin) {
+		return false
+	}
+	pc, err := plan.State(ctx, resource)
+	if err != nil || len(pc.Running())+len(pc.Queue) == 0 {
+		return false
+	}
+	if why, err := m.pack(worker); why != "" || err != nil || worker.SameRoot(m.carry.Root(), m.reads) {
+		return false
+	}
+	room, err := worker.Room(ctx)
+	if err != nil || room.Full(nil, m.need) != "" {
+		return false
+	}
+	lacks, err := m.lacks(ctx, worker)
+	return err == nil && len(lacks) == 0
+}
+
 func (m *mover) send(ctx context.Context, p lock.Place, worker *ec2.Worker, want json.RawMessage) (bool, error) {
 	room, err := worker.Room(ctx)
 	if err != nil {
@@ -207,19 +243,10 @@ func (m *mover) send(ctx context.Context, p lock.Place, worker *ec2.Worker, want
 	if !room.Carries {
 		return false, m.later(p, "the EC2 worker was started by an older rlock, which cannot take waiting jobs")
 	}
-	names := slices.DeleteFunc(programs(append([]string{m.args[0], m.command}, m.carry.Shell()...)...), func(name string) bool {
-		_, err := exec.LookPath(name)
-		return err != nil
-	})
-	if list := worker.Instance + " " + strings.Join(names, " "); m.has != list {
-		lacks, err := worker.Lacks(ctx, names)
-		if err != nil {
-			return false, err
-		}
-		if len(lacks) > 0 {
-			return false, m.later(p, "the EC2 worker does not have "+strings.Join(lacks, ", "))
-		}
-		m.has = list
+	if lacks, err := m.lacks(ctx, worker); err != nil {
+		return false, err
+	} else if len(lacks) > 0 {
+		return false, m.later(p, "the EC2 worker does not have "+strings.Join(lacks, ", "))
 	}
 	var ahead []ec2.Need
 	for _, raw := range p.Ahead() {
