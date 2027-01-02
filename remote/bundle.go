@@ -47,7 +47,7 @@ type bundle struct {
 	shared []string
 	seen   map[string]bool
 	text   strings.Builder
-	shell  strings.Builder
+	shell  []string
 	bytes  int64
 	reason string
 	git    bool
@@ -89,7 +89,7 @@ func (c Config) pack(cwd string, args []string, to string, strict bool, find fun
 
 func (b *bundle) scan(text string, shell bool) {
 	if shell {
-		b.shell.WriteString(comment.ReplaceAllString(text, "") + "\n")
+		b.shell = append(b.shell, comment.ReplaceAllString(text, ""))
 	}
 	b.text.WriteString(text)
 	b.text.WriteByte('\n')
