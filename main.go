@@ -127,6 +127,8 @@ func dispatch(name string, args []string) int {
 		return downloadCmd(args)
 	case "datasets":
 		return datasetsCmd(args)
+	case "catalog":
+		return catalogCmd(args)
 	case "mcp":
 		return mcpCmd(args)
 	}
@@ -1595,7 +1597,7 @@ func dashboardCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "rlock dashboard: %v\nIf the background service is running, open %s instead (rlock service status).\n", err, dashboard.URL(*addr))
 		return 1
 	}
-	srv := dashboard.Server{Store: historyStore(), LockRoot: lock.DefaultRoot(), GlobalConfig: match.GlobalPath()}
+	srv := dashboard.Server{Store: historyStore(), LockRoot: lock.DefaultRoot(), GlobalConfig: match.GlobalPath(), Approve: approveRequest}
 	fmt.Fprintf(os.Stderr, "rlock dashboard on %s\n", dashboard.URL(ln.Addr().String()))
 	if err := http.Serve(ln, srv.Handler()); err != nil {
 		fmt.Fprintln(os.Stderr, "rlock dashboard:", err)

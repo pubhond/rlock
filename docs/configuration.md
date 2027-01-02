@@ -71,18 +71,23 @@ See [several runs at once](parallel.md). `share_worktrees`, `fair` and `hold_mem
 
 ### Downloads
 
-- **`download_rate`** (speed, default no limit): the most that all downloads of `rlock download` use together, in bytes per second. `k` is a thousand and `m` a million. See [downloads](downloads.md). Example: `"700k"`
+- **`download_rate`** (speed, default no limit): the most that all downloads of `rlock download` and the [catalog](catalog.md) use together, in bytes per second. `k` is a thousand and `m` a million. See [downloads](downloads.md). Example: `"700k"`
 
 ### Only in config.json
 
-- **`features`** (names with true or false): switches [optional parts](optional-parts.md) on. All are off by default. On a machine with a `worker.json`, all but `downloads` are on by default (`datasets` once it has a folder). Example: `{"detach": true}`
+- **`features`** (names with true or false): switches [optional parts](optional-parts.md) on. All are off by default. On a machine with a `worker.json`, all but `downloads` and `catalog` are on by default (`datasets` once it has a folder). Example: `{"detach": true}`
   - **`features.detach`**: `rlock run -detach`, which sends a job and returns at once.
   - **`features.containers`**: `rlock run -image`, which runs a command in a Podman or Docker container.
   - **`features.gpu`**: `rlock run -gpu`, with a queue of its own for NVIDIA cards.
   - **`features.downloads`**: `rlock download`, which lets downloads take turns.
   - **`features.datasets`**: `rlock datasets`, one library of public data for all projects.
+  - **`features.catalog`**: `rlock catalog`, which lets agents ask for models and datasets. It needs `features.datasets` and a library on the machine that keeps the files.
 - **`downloads_dir`** (folder, default none): where downloads without `-to` go, in a folder named after the project. The folder has to exist. Example: `"~/Downloads/rlock"`
 - **`datasets_dir`** (folder, default none): the dataset library of this machine. The folder has to exist. Example: `"/mnt/data/datasets"`
+- **`catalog_parallel`** (number, default `2`, at most 8): how many requests of the [catalog](catalog.md) download at once on this machine. Example: `1`
+- **`catalog_budget`** (size, default no limit): the size that the dataset library may reach through requests. `k`, `m`, `g` and `t` are thousands, millions and so on. Example: `"100g"`
+- **`catalog_approve_over`** (size, default off): larger requests, and those of an unknown size, wait until you approve them. Example: `"20g"`
+- **`catalog_copy_from`** (list of SSH aliases, default none): machines to copy a dataset from before the internet is used, when they have it from the same source. Needs `rsync` and a login by key from this machine to them. Example: `["my-pc"]`
 - **`dashboard_hosts`** (list of host names): more names under which the [dashboard](dashboard.md) answers, for a proxy of your own. It has no login, so never open it to a public network. Example: `["rlock.internal"]`
 - **`draw`** (names with lists of patterns): how [`rlock draw`](commands.md#plots) sorts commands that it does not know, such as your own scripts. The patterns come on top of the built-in ones and may fit anywhere. A command that fits several is a browser test first, then a test, then a check. Example: `{"browser": ["make preview"]}`
   - **`draw.browser`**, **`draw.tests`** and **`draw.checks`** (lists of patterns): what counts as a browser test, as another test, and as a check, such as a linter or a build.
@@ -109,6 +114,7 @@ On the computer where you type the commands. It names one other computer that rl
 ```
 
 - **`host`** (name, default none): the other computer, as in your `~/.ssh/config`. Leave it out if you have no PC and only use `projects` for EC2 or RunPod. Example: `"my-pc"`
+- **`hosts`** (list of names, default only `host`): every other computer that may keep datasets, for the [catalog](catalog.md) and the dashboard. Jobs only go to `host`, which is the first of the list when you leave it out. Example: `["my-pc", "gpu-box"]`
 - **`user_binary`** (true or false, default `false`): `true` uses `~/.local/bin/rlock` on the other computer instead of the `rlock` on its path. Example: `true`
 - **`local`** (list of patterns): commands that never leave this machine. A pattern may fit anywhere in the command or in a script that it names. Example: `["localhost:5432"]`
 - **`ml_sync`** (true or false, default `false`): `true` changes how Python projects are copied from a Linux machine: folders such as `.venv` stay behind, and each worktree has its own copy to compare with. Example: `true`
@@ -254,6 +260,9 @@ For [batches on a RunPod pod](runpod.md), which costs money while it runs, and f
 - **`RLOCK_MIN_FREE_GB`** and **`RLOCK_CONTAINER_ENGINE`**: as in `worker.json`, which they win over. The first counts when a job arrives on a worker, the second for `rlock cleanup`.
 - **`RLOCK_JOBS`** (number, default the number of cards): how many GPU jobs may run at once on this machine. For other commands use `jobs` in `config.json`. Example: `1`
 - **`RUNPOD_API_KEY`** (key): your RunPod key, when `api_key_file` is not set.
+- **`RLOCK_HF_TOKEN`** or **`HF_TOKEN`** (key): your HuggingFace token, for private and gated repos in the [catalog](catalog.md#private-and-gated-repos). The first wins over the second, and both over `tokens.json`. Set it on the machine that downloads.
+- **`RLOCK_CONFIG_DIR`** (folder, default that of `config.json`): where `tokens.json` is. Example: `/etc/rlock`
+- **`RLOCK_USE_CURL`** (any text): the catalog downloads with the `curl` program from the start, and not only after a network error. Example: `1`
 - **`NO_COLOR`** (any text): no colours in `rlock logs`. `TERM=dumb` does the same. Example: `1`
 - **`CODEX_HOME`** (folder, default `~/.codex`): where Codex keeps its sessions. rlock reads there, and from the process in `CLAUDE_PID`, in which folder a session started, to name the project of a temporary folder.
 - **`RLOCK_GREMLINS_CHUNK`** (duration, default `7m`): set it inside a batch that uses the [patched Gremlins](../provisioning/ec2/gremlins/README.md). It is how long one step of a mutation run takes before the next one starts. Example: `5m`

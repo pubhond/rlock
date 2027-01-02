@@ -484,7 +484,7 @@ func mcpCmd(args []string) int {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	if err := mcp.Serve(ctx, os.Stdin, os.Stdout, mcp.Options{GPU: s.on.GPU}); err != nil && ctx.Err() == nil {
+	if err := mcp.Serve(ctx, os.Stdin, os.Stdout, mcp.Options{GPU: s.on.GPU, Catalog: s.on.Catalog}); err != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "[rlock]", err)
 		return 1
 	}

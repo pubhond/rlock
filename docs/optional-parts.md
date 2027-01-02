@@ -20,6 +20,7 @@ Switch parts on under `features` in `~/.config/rlock/config.json`. Only the glob
 | [Fast lane](fast-lane.md) | on by default, `"fast_lane": false` turns it off | |
 | [Download queue](downloads.md) (`rlock download`) | `features.downloads` | [`downloads_dir`](#folders) to leave out `-to`, `download_rate` for a speed limit |
 | [Dataset library](downloads.md#dataset-library) (`rlock datasets`) | `features.datasets` | [`datasets_dir`](#folders) or `RLOCK_DATASETS` where the library is |
+| [Catalog](catalog.md) of models and datasets (`rlock catalog`) | `features.catalog` | `features.datasets` and a dataset library where the files go |
 | [Detached jobs](jobs.md) (`-detach`, `-tag`) | `features.detach` | |
 | [Container jobs](jobs.md) (`-image`, `rlock images`) | `features.containers` | Podman or Docker where the job runs |
 | [GPU jobs](jobs.md) (`-gpu`, `rlock gpu status`) | `features.gpu` | an NVIDIA card where the job runs |

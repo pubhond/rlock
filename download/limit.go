@@ -13,6 +13,12 @@ type limiter struct {
 	next time.Time
 }
 
+// Limit is one speed limit that several fetchers share.
+type Limit struct{ limiter limiter }
+
+// NewLimit allows rate bytes per second. 0 is no limit.
+func NewLimit(rate int64) *Limit { return &Limit{limiter{rate: rate}} }
+
 func (l *limiter) wait(ctx context.Context, n int) error {
 	if l.rate <= 0 {
 		return ctx.Err()

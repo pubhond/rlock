@@ -46,4 +46,9 @@ func TestLibraryReport(t *testing.T) {
 	if c := got.Caches[2]; c.Name != "uv" || len(c.Projects) != 0 || c.Bytes != 70 {
 		t.Errorf("uv = %+v, want 70 bytes for every project", c)
 	}
+	// The local library also appears as one per-host availability entry, so the
+	// catalog can show this machine as having its datasets.
+	if len(got.Hosts) != 1 || got.Hosts[0].Host == "" || len(got.Hosts[0].Datasets) != 2 || got.Hosts[0].Folder != got.Folder {
+		t.Errorf("hosts = %+v, want one entry for this machine with its datasets", got.Hosts)
+	}
 }

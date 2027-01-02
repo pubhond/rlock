@@ -1,0 +1,38 @@
+[
+  {
+    "type": "directory",
+    "oid": "d03ec5ec179df58241d27d55f92a674f5f44197f",
+    "size": 0,
+    "path": "onnx"
+  },
+  {
+    "type": "file",
+    "oid": "ea581de86d796a5029e515ea575b9665782cc9d3",
+    "size": 495791932,
+    "lfs": {
+      "oid": "cfcd510b239d90b71ee87d4e57a5a8c2d55b2a941e5d9fe5852298268ddbe61b",
+      "size": 495791932,
+      "pointerSize": 134
+    },
+    "xetHash": "5412078ab743d29acf18ca35ddba2c520ccc50049d9a62eaee9be9d4a4bb0d29",
+    "path": "64.tflite"
+  },
+  {
+    "type": "file",
+    "oid": "10c66461e4c109db5a2196bff4bb59be30396ed8",
+    "size": 665,
+    "path": "config.json"
+  },
+  {
+    "type": "file",
+    "oid": "44b36d6e32d13c8fb28b0feab0ac8bfefa7efeda",
+    "size": 548105171,
+    "lfs": {
+      "oid": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707",
+      "size": 548105171,
+      "pointerSize": 134
+    },
+    "xetHash": "63bed80836ee0758c8fd4f8975d59bb0b864263ee2753547c358e8a37cde8758",
+    "path": "model.safetensors"
+  }
+]

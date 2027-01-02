@@ -14,7 +14,12 @@ import (
 
 // Enabled says which optional parts of rlock are on.
 type Enabled struct {
-	Downloads, Datasets, Containers, GPU, Detach bool
+	Downloads  bool `json:"downloads"`
+	Datasets   bool `json:"datasets"`
+	Containers bool `json:"containers"`
+	GPU        bool `json:"gpu"`
+	Detach     bool `json:"detach"`
+	Catalog    bool `json:"catalog"`
 }
 
 // Features reads "features" from the global config. A machine with a worker.json
@@ -42,6 +47,7 @@ func features(home string, cfg match.Config) Enabled {
 		Containers: on(f.Containers, jobs),
 		GPU:        on(f.GPU, jobs),
 		Detach:     on(f.Detach, jobs),
+		Catalog:    on(f.Catalog, false),
 	}
 }
 

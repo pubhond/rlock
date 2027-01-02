@@ -78,38 +78,35 @@ func JobDiskFree() (uint64, error) {
 	return jobDiskFree(home)
 }
 
-// Ask runs an rlock command that prints JSON on the configured host.
+// Ask runs an rlock command that prints JSON on the configured default host.
 func Ask(ctx context.Context, configPath string, answer any, words ...string) (string, error) {
-	data, err := os.ReadFile(configPath)
+	cfg, err := loadConfig(configPath)
 	if err != nil {
 		return "", err
 	}
-	var cfg struct {
-		Host       string `json:"host"`
-		UserBinary bool   `json:"user_binary"`
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return "", err
-	}
-	if err := checkHost(cfg.Host); err != nil {
-		return "", err
+	return cfg.Host, askHost(ctx, cfg.Host, cfg.UserBinary, answer, words...)
+}
+
+func askHost(ctx context.Context, host string, userBinary bool, answer any, words ...string) error {
+	if !validHost.MatchString(host) {
+		return errors.New("expected an SSH host alias")
 	}
 	if err := safeWords(words); err != nil {
-		return "", err
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTime)
 	defer cancel()
-	args := append(strings.Fields(sshOptions), cfg.Host, Plan{UserBinary: cfg.UserBinary}.binary())
+	args := append(strings.Fields(sshOptions), host, Plan{UserBinary: userBinary}.binary())
 	out, err := exec.CommandContext(ctx, "ssh", append(args, words...)...).Output()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		if exit.ExitCode() == sshFailed {
-			return cfg.Host, fmt.Errorf("%s: %w", cfg.Host, ErrUnavailable)
+			return fmt.Errorf("%s: %w", host, ErrUnavailable)
 		}
 		said := strings.TrimPrefix(strings.TrimSpace(string(exit.Stderr)), "[rlock] ")
-		return cfg.Host, fmt.Errorf("%s: %w: %s", cfg.Host, err, said)
+		return fmt.Errorf("%s: %w: %s", host, err, said)
 	}
 	if err != nil {
-		return cfg.Host, fmt.Errorf("%s: %w", cfg.Host, err)
+		return fmt.Errorf("%s: %w", host, err)
 	}
-	return cfg.Host, json.Unmarshal(out, answer)
+	return json.Unmarshal(out, answer)
 }

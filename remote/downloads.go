@@ -77,10 +77,18 @@ func NewDownloader(path string) (Downloader, error) {
 
 func (d Downloader) Host() string { return d.plan.Host }
 
-// Command runs the receiving side. All it needs to know goes through stdin, never through a shell.
-func (d Downloader) Command(ctx context.Context) *exec.Cmd {
-	args := append(strings.Fields(sshOptions), d.plan.Host, d.plan.binary(), "download", "-serve")
+// ServeCommand runs the receiving side of a command that streams its work over
+// stdin and reports over stdout, on the machine named in remote.json.
+func (d Downloader) ServeCommand(ctx context.Context, words ...string) *exec.Cmd {
+	args := append(strings.Fields(sshOptions), d.plan.Host, d.plan.binary())
+	args = append(args, words...)
 	return exec.CommandContext(ctx, "ssh", args...)
+}
+
+// Command runs the download receiving side. All it needs to know goes through
+// stdin, never through a shell.
+func (d Downloader) Command(ctx context.Context) *exec.Cmd {
+	return d.ServeCommand(ctx, "download", "-serve")
 }
 
 // Await waits until the machine answers again.

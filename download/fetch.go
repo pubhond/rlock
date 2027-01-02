@@ -41,6 +41,12 @@ type Fetcher struct {
 	Patience int           // attempts in a row without a single new byte
 	Pause    time.Duration // before the second attempt, doubling up to a minute
 	Stall    time.Duration // give up on a connection that sends nothing for this long
+	// Shared, when set, limits several fetchers together and replaces Rate.
+	Shared *Limit
+	// Get, when set, replaces the built-in client. It writes the whole file to
+	// the path part, where an empty file waits for it, and says its content type.
+	// Every check stays the same.
+	Get      func(ctx context.Context, it Item, part string) (kind string, err error)
 	limit    limiter
 	received atomic.Int64
 	record   sync.Mutex
@@ -152,6 +158,16 @@ func (f *Fetcher) unlink(name string) {
 	}
 }
 
+// Busy says whether a download holds the folder.
+func Busy(dir string) bool {
+	file, err := os.Open(filepath.Join(dir, folderLock))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	return syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
+}
+
 // lock keeps a second download out of the folder, such as one left over from a lost connection.
 func (f *Fetcher) lock(ctx context.Context) (func(), error) {
 	f.unlink(folderLock)
@@ -182,7 +198,11 @@ func (f *Fetcher) fetch(ctx context.Context, it Item) (Result, error) {
 	}
 	part := it.Name + partSuffix
 	for again := false; ; again = true {
-		if err := f.complete(ctx, it, part); err != nil {
+		get := f.complete
+		if f.Get != nil {
+			get = f.getWhole
+		}
+		if err := get(ctx, it, part); err != nil {
 			return Result{}, err
 		}
 		sum, size, err := f.hash(part)
@@ -225,6 +245,50 @@ func (f *Fetcher) existing(info os.FileInfo, it Item) (Result, error) {
 		}
 	}
 	return Result{Name: it.Name, Size: info.Size(), SHA256: it.SHA256, Had: true}, nil
+}
+
+// Speed is the limit that holds for f in bytes per second, or 0 for none.
+func (f *Fetcher) Speed() int64 {
+	if f.Shared != nil {
+		return f.Shared.limiter.rate
+	}
+	return f.Rate
+}
+
+// getWhole fetches the file with Get, from the start.
+func (f *Fetcher) getWhole(ctx context.Context, it Item, part string) error {
+	// What the built-in client noted about its own part must not outlive it.
+	f.forget(part)
+	if err := f.roomFor(part, it.Size); err != nil {
+		return err
+	}
+	// Made through the root, so that no link leads the other program elsewhere.
+	f.root.Remove(part)
+	file, err := f.root.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	file.Close()
+	kind, err := f.Get(ctx, it, filepath.Join(f.Dir, part))
+	size := f.sizeOf(part)
+	if err == nil {
+		err = plausible(it, size, kind)
+	}
+	if err == nil && size == 0 {
+		err = errors.New("the server sent an empty file")
+	}
+	if err != nil {
+		f.root.Remove(part)
+	}
+	return err
+}
+
+// roomFor keeps some of the disk free.
+func (f *Fetcher) roomFor(part string, need int64) error {
+	if free, err := freeSpace(filepath.Join(f.Dir, filepath.Dir(part))); err == nil && need > free-diskSpare {
+		return fmt.Errorf("not enough disk space: %s to go and %s free, of which %s must stay free", Bytes(need), Bytes(free), Bytes(diskSpare))
+	}
+	return nil
 }
 
 // complete tries until the part file holds the whole file.
@@ -314,8 +378,8 @@ func (f *Fetcher) attempt(ctx context.Context, it Item, part string) error {
 	if err := plausible(it, now.Size, resp.Header.Get("Content-Type")); err != nil {
 		return permanent{err}
 	}
-	if free, err := freeSpace(filepath.Join(f.Dir, filepath.Dir(part))); err == nil && now.Size-have > free-diskSpare {
-		return permanent{fmt.Errorf("not enough disk space: %s to go and %s free, of which %s must stay free", Bytes(now.Size-have), Bytes(free), Bytes(diskSpare))}
+	if err := f.roomFor(part, now.Size-have); err != nil {
+		return permanent{err}
 	}
 	data, err := json.Marshal(now)
 	if err != nil {
@@ -362,7 +426,11 @@ func (f *Fetcher) copy(ctx context.Context, stop func(), out io.Writer, in io.Re
 			if _, err := out.Write(buf[:n]); err != nil {
 				return permanent{err}
 			}
-			if err := f.limit.wait(ctx, n); err != nil {
+			limit := &f.limit
+			if f.Shared != nil {
+				limit = &f.Shared.limiter
+			}
+			if err := limit.wait(ctx, n); err != nil {
 				return err
 			}
 		}

@@ -89,6 +89,11 @@ type Config struct {
 	DashboardHosts []string `json:"dashboard_hosts,omitempty"`
 	DownloadsDir   string   `json:"downloads_dir,omitempty"` // for downloads without -to
 	DatasetsDir    string   `json:"datasets_dir,omitempty"`  // the dataset library
+	// How the catalog queue of this machine works.
+	CatalogParallel    int      `json:"catalog_parallel,omitempty"`     // downloads at once, 2 when not set
+	CatalogBudget      string   `json:"catalog_budget,omitempty"`       // size the library may reach, such as 100g
+	CatalogApproveOver string   `json:"catalog_approve_over,omitempty"` // requests above this size wait for approval
+	CatalogCopyFrom    []string `json:"catalog_copy_from,omitempty"`    // SSH aliases to copy from before the internet
 	// Targets turns targets of rlock run off, and says what each is for.
 	Targets map[string]Target `json:"targets,omitempty"`
 	Draw    DrawPatterns      `json:"draw,omitzero"`
@@ -115,6 +120,7 @@ type Features struct {
 	Containers *bool `json:"containers,omitempty"`
 	GPU        *bool `json:"gpu,omitempty"`
 	Detach     *bool `json:"detach,omitempty"`
+	Catalog    *bool `json:"catalog,omitempty"`
 }
 
 type Matcher struct {
@@ -175,6 +181,8 @@ func Load(globalPath, cwd string) (Config, error) {
 			cfg.Features, cfg.DashboardHosts = layer.Features, layer.DashboardHosts
 			cfg.DownloadsDir, cfg.DatasetsDir = layer.DownloadsDir, layer.DatasetsDir
 			cfg.Targets, cfg.Draw = layer.Targets, layer.Draw
+			cfg.CatalogParallel, cfg.CatalogBudget = layer.CatalogParallel, layer.CatalogBudget
+			cfg.CatalogApproveOver, cfg.CatalogCopyFrom = layer.CatalogApproveOver, layer.CatalogCopyFrom
 		}
 		cfg.Match = append(cfg.Match, layer.Match...)
 		cfg.Ignore = append(cfg.Ignore, layer.Ignore...)

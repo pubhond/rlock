@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -338,9 +339,14 @@ func (t turns) yieldAfter(ctx context.Context, turn time.Duration, yield func())
 func downloadHere(ctx context.Context, order downloadOrder, tell func(downloadEvent)) error {
 	f := download.New(order.To, order.Rate, order.Parallel)
 	f.Within = order.within
+	return follow(f, func(report func(download.Result)) error { return f.Run(ctx, order.Items, report) }, tell)
+}
+
+// follow tells about every file that ends during run, and how much came in.
+func follow(f *download.Fetcher, run func(report func(download.Result)) error, tell func(downloadEvent)) error {
 	events, done := make(chan downloadEvent), make(chan error, 1)
 	go func() {
-		done <- f.Run(ctx, order.Items, func(r download.Result) { events <- downloadEvent{Result: &r, Received: f.Received()} })
+		done <- run(func(r download.Result) { events <- downloadEvent{Result: &r, Received: f.Received()} })
 		close(events)
 	}()
 	tick := time.NewTicker(downloadBeat)
@@ -361,12 +367,12 @@ func downloadHere(ctx context.Context, order downloadOrder, tell func(downloadEv
 // downloadThere downloads on the PC while this side holds the turn.
 func downloadThere(d remote.Downloader) func(context.Context, downloadOrder, func(downloadEvent)) error {
 	return func(ctx context.Context, order downloadOrder, tell func(downloadEvent)) error {
-		return orderDownloads(ctx, d, order, tell)
+		return sendDownloads(d.Command(ctx), order, tell)
 	}
 }
 
-func orderDownloads(ctx context.Context, d remote.Downloader, order downloadOrder, tell func(downloadEvent)) error {
-	cmd := d.Command(ctx)
+// sendDownloads gives an order to a receiving side and passes on what it tells.
+func sendDownloads(cmd *exec.Cmd, order any, tell func(downloadEvent)) error {
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -420,18 +426,29 @@ func orderDownloads(ctx context.Context, d remote.Downloader, order downloadOrde
 	return err
 }
 
-// serveDownloads is the side that receives the files. It stops when the caller goes silent.
+// serveDownloads is the side that receives the files.
 func serveDownloads(in io.Reader, out io.Writer) int {
+	return serveOrder(in, out, func(ctx context.Context, home string, order downloadOrder, tell func(downloadEvent)) error {
+		if err := download.Check(order.Items); err != nil {
+			return err
+		}
+		return receive(ctx, home, order, tell)
+	})
+}
+
+// serveOrder reads one order, does it and tells how it goes. It stops when the
+// caller goes silent.
+func serveOrder[Order any](in io.Reader, out io.Writer, do func(context.Context, string, Order, func(downloadEvent)) error) int {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	lines, tell := bufio.NewReader(in), json.NewEncoder(out)
-	var order downloadOrder
+	var order Order
 	line, err := lines.ReadBytes('\n')
 	if err == nil {
 		err = json.Unmarshal(line, &order)
 	}
 	home, homeErr := os.UserHomeDir()
-	if err = errors.Join(err, homeErr, download.Check(order.Items)); err != nil {
+	if err = errors.Join(err, homeErr); err != nil {
 		tell.Encode(downloadEvent{Error: err.Error()})
 		return 1
 	}
@@ -445,7 +462,7 @@ func serveDownloads(in io.Reader, out io.Writer) int {
 			silent.Reset(downloadSilence)
 		}
 	}()
-	err = receive(ctx, home, order, func(e downloadEvent) {
+	err = do(ctx, home, order, func(e downloadEvent) {
 		if tell.Encode(e) != nil {
 			stop()
 		}

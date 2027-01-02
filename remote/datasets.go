@@ -105,7 +105,7 @@ func (l Library) List() ([]Dataset, error) {
 		if err != nil {
 			d = Dataset{Name: e.Name(), State: "not described"}
 		}
-		all = append(all, d)
+		all = append(all, l.settled(d))
 	}
 	return all, nil
 }

@@ -75,13 +75,19 @@ type message struct {
 // Options leaves out the tools of what is off on this machine.
 type Options struct {
 	GPU bool
+	// Catalog adds the tools that ask for models and datasets.
+	Catalog bool
 }
 
 func (o Options) tools() []tool {
-	if o.GPU {
-		return tools
+	all := slices.Clone(tools)
+	if !o.GPU {
+		all = slices.DeleteFunc(all, func(t tool) bool { return t.Name == "gpu_status" })
 	}
-	return slices.DeleteFunc(slices.Clone(tools), func(t tool) bool { return t.Name == "gpu_status" })
+	if o.Catalog {
+		all = append(all, catalogTools...)
+	}
+	return all
 }
 
 // Serve answers MCP requests, one JSON message per line, until in ends or ctx is
