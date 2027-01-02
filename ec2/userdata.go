@@ -40,11 +40,16 @@ systemctl enable --now rlock-limit`
 var (
 	publicKey   = regexp.MustCompile(`^ssh-ed25519 [a-zA-Z0-9+/=]+`)
 	commentLine = regexp.MustCompile(`(?m)^[ \t]*# .*\n`)
-	indent      = regexp.MustCompile(`(?m)^(?:    )+`)
+	otherArch   = map[string]*regexp.Regexp{
+		archX86: regexp.MustCompile(`(?ms)^[ \t]*aarch64\)\n.*?;;\n`),
+		archARM: regexp.MustCompile(`(?ms)^[ \t]*x86_64\)\n.*?;;\n`),
+	}
+	indent = regexp.MustCompile(`(?m)^(?:    )+`)
 )
 
 type BootOptions struct {
 	Key   string
+	Arch  string
 	Fresh bool
 	Slots int
 	Until time.Time
@@ -54,6 +59,10 @@ func UserData(o BootOptions) ([]byte, error) {
 	key := publicKey.FindString(o.Key)
 	if rest := strings.TrimPrefix(o.Key, key); key == "" || rest != "" && !strings.HasPrefix(rest, " ") && !strings.HasPrefix(rest, "\n") {
 		return nil, errors.New("expected an Ed25519 public key")
+	}
+	other := otherArch[o.Arch]
+	if other == nil {
+		return nil, fmt.Errorf("unknown machine type %q", o.Arch)
 	}
 	fresh := "no"
 	if o.Fresh {
@@ -78,7 +87,7 @@ func UserData(o BootOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := w.Write([]byte(commentLine.ReplaceAllString(script, ""))); err != nil {
+	if _, err := w.Write([]byte(commentLine.ReplaceAllString(other.ReplaceAllString(script, ""), ""))); err != nil {
 		return nil, err
 	}
 	if err := w.Close(); err != nil {
