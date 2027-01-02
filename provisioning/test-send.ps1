@@ -16,7 +16,12 @@ function wsl.exe {
   $global:LASTEXITCODE = $LASTEXITCODE
 }
 function fltmc.exe { $global:LASTEXITCODE = 0 }
-function Get-ScheduledTask { [pscustomobject]@{ State = 'Ready' } }
+$task = [pscustomobject]@{ State = 'Ready'; Actions = @([pscustomobject]@{ Arguments = '-NoProfile -File "start.ps1"' }) }
+function Get-ScheduledTask { $global:task }
+function Set-ScheduledTask {
+  param($TaskName, $Action)
+  $global:log += "set $TaskName $($Action.Arguments)"
+}
 function Start-ScheduledTask { $global:log += "start $args" }
 function Same($got, $want, [string]$what) { if ("$($got -join '|')" -cne "$($want -join '|')") { throw "${what}: got '$($got -join '|')', want '$($want -join '|')'" } }
 
@@ -33,7 +38,11 @@ Invoke-Expression $typed
 foreach ($pair in @('start.sh', "$linux/start-rlock"), @('console.py', "$linux/rlock-console.py"), @('start.ps1', "$env:ProgramFiles/rlock/start.ps1")) {
   Same (Get-FileHash $pair[1]).Hash (Get-FileHash "$PSScriptRoot/$($pair[0])").Hash "the installed $($pair[0])"
 }
-Same $global:log @('pkill', 'start rlock-runner') 'the restart'
+Same $global:log @('pkill', 'set rlock-runner -WindowStyle Hidden -NoProfile -File "start.ps1"', 'start rlock-runner') 'the restart'
+
+$global:log = @()
+Invoke-Expression (Send)
+Same $global:log @('pkill', 'start rlock-runner') 'the restart of a task without a window'
 
 Remove-Item "$env:ProgramFiles/rlock/start.ps1", "$linux/start-rlock"
 $global:log = @()

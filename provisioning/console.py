@@ -42,11 +42,13 @@ def follow(job, offset):
     return offset
 
 
-def monitor(root, parent):
+def monitor(root, messages):
     root.mkdir(parents=True, exist_ok=True)
     offsets = {job: -1 for job in root.iterdir() if (job / "result").is_file()}
-    display("[rlock]", "Watching test jobs on the PC")
-    while Path(f"/proc/{parent}").exists():
+    for message in messages:
+        display("[rlock]", message)
+    display("[rlock]", "Watching test jobs on the PC. Jobs go on when you close this window.")
+    while True:
         jobs = set(root.iterdir())
         for job in offsets.keys() - jobs:
             del offsets[job]
@@ -61,4 +63,4 @@ def monitor(root, parent):
 
 
 if __name__ == "__main__":
-    monitor(Path.home() / ".cache/rlock/jobs", int(sys.argv[1]))
+    monitor(Path.home() / ".cache/rlock/jobs", sys.argv[1:])

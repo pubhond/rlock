@@ -12,7 +12,7 @@ if (!(Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue)) {
   New-NetFirewallRule -Name $name -DisplayName 'rlock Linux runner' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 2222 -LocalAddress $ListenAddress -RemoteAddress $ClientAddress | Out-Null
 }
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -File `"$dir\start.ps1`" -ListenAddress $ListenAddress"
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -File `"$dir\start.ps1`" -ListenAddress $ListenAddress"
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([timespan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
