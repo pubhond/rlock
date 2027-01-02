@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/paths"
 )
 
 const (
@@ -55,31 +56,23 @@ type Library struct {
 // ErrNoLibrary means that this machine keeps no datasets, so another one may be asked.
 var ErrNoLibrary = errors.New("this machine has no dataset library")
 
-// OpenLibrary opens the folder that worker.json or else config.json names.
+// OpenLibrary opens the folder with the name datasets, which worker.json or else config.json sets.
 func OpenLibrary(home string) (Library, error) {
-	settings, err := workerSettings(home, "")
+	m, cfg, err := machine(home)
 	if err != nil {
 		return Library{}, err
 	}
-	cfg, err := machineConfig(home)
-	if err != nil {
-		return Library{}, err
-	}
-	setting, value := datasetsSetting, settings[datasetsSetting]
-	if value == "" {
-		setting, value = "datasets_dir", cfg.DatasetsDir
-	}
+	e, found := paths.Find(m.Entries(), paths.Datasets)
 	switch {
-	case value == "":
+	case !found:
 		return Library{}, fmt.Errorf("%w: set datasets_dir in config.json, or %s in worker.json", ErrNoLibrary, datasetsSetting)
 	case !features(home, cfg).Datasets:
 		return Library{}, fmt.Errorf("%w: features.datasets is not on in config.json", ErrNoLibrary)
 	}
-	dir, err := Folder(home, setting, value)
-	if err != nil {
+	if err := e.Err(); err != nil {
 		return Library{}, err
 	}
-	return Library{Dir: dir}, nil
+	return Library{Dir: e.Folder}, nil
 }
 
 // Local turns a path that a job sees into the one on this machine.

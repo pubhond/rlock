@@ -118,11 +118,11 @@ func downloadCmd(args []string) int {
 		}
 		place = filepath.Join(library.Dir, *dataset)
 	case *to == "":
-		if cfg.DownloadsDir == "" {
-			return fail(fmt.Errorf("-to needs a folder, or set downloads_dir in %s", match.GlobalPath()))
-		}
-		if order.To, err = defaultFolder(home, cfg.DownloadsDir, id.Project); err != nil {
+		if order.To, err = defaultFolder(home, id.Project); err != nil {
 			return fail(err)
+		}
+		if order.To == "" {
+			return fail(fmt.Errorf("-to needs a folder, or set downloads_dir in %s", match.GlobalPath()))
 		}
 		place = order.To
 		fmt.Fprintln(os.Stderr, "[rlock] saving to", place)
@@ -225,10 +225,11 @@ func receive(ctx context.Context, home string, order queue.Order, tell func(queu
 	return err
 }
 
-// defaultFolder is where a download without -to goes: a folder of the project in downloads_dir.
-func defaultFolder(home, setting, project string) (string, error) {
-	dir, err := remote.Folder(home, "downloads_dir", setting)
-	if err != nil {
+// defaultFolder is where a download without -to goes: a folder of the project
+// in the folder with the name downloads. It is empty when no setting names one.
+func defaultFolder(home, project string) (string, error) {
+	dir, err := remote.DownloadsFolder(home)
+	if err != nil || dir == "" {
 		return "", err
 	}
 	// A project name that is no plain folder name could lead outside downloads_dir.
@@ -273,10 +274,13 @@ func placeDownloads(home string, order queue.Order) (remote.Library, queue.Order
 		switch {
 		case order.To != "":
 			order.Within, to, err = remote.CacheFolder(home, order.Project, order.To)
-		case cfg.DownloadsDir == "":
-			err = fmt.Errorf("-to needs a folder, or downloads_dir in %s on the machine that downloads", match.GlobalPath())
 		default:
-			if to, err = defaultFolder(home, cfg.DownloadsDir, order.Project); err == nil {
+			to, err = defaultFolder(home, order.Project)
+			switch {
+			case err != nil:
+			case to == "":
+				err = fmt.Errorf("-to needs a folder, or downloads_dir in %s on the machine that downloads", match.GlobalPath())
+			default:
 				fmt.Fprintln(os.Stderr, "[rlock] saving to", to)
 			}
 		}
