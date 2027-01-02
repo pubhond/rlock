@@ -27,10 +27,8 @@ One new key, `paths`, in the global `config.json` of each machine. A project's `
 ```json
 {
   "paths": {
-    "projects": {
-      "app": "~/work/app",
-      "*": "~/work/*"
-    },
+    "project_roots": ["~/work/*", "~/clients/*/*"],
+    "projects": {"shop": "~/clients/acme/shop"},
     "data": {
       "datasets":  {"dir": "/mnt/data/datasets", "mount": "/mnt/data"},
       "downloads": {"dir": "~/Downloads/rlock", "write": "project"},
@@ -67,14 +65,34 @@ What `write` means:
 
 Two names have a fixed role. `datasets` is the dataset library: only `rlock download -dataset` and the catalog write it, and `write` must be `none`. `downloads` is where a download without `-to` goes, and `write` must be `project`.
 
-### `paths.projects`
+### `paths.projects` and `paths.project_roots`
 
-Binds a project name to the place of its checkout on this machine. `"*": "~/work/*"` registers every folder directly in `~/work` under its own folder name.
+They bind a project name to the place of its checkout on this machine. Write access goes by this name, so two checkouts must never get the same one by accident.
 
-The convention:
+```json
+{
+  "paths": {
+    "project_roots": ["~/work/*", "~/clients/*/*", "/mnt/big/src/*/*"],
+    "projects": {"shop": "~/clients/acme/shop"}
+  }
+}
+```
 
-- One name per project, small letters, digits, `.`, `_` and `-`. It is the `project` of the queue, the group in `worker.json`, and the folder in `downloads` and in every `project` and `job` path.
-- The main checkout is `<root>/<name>`. Linked Git worktrees may be anywhere. rlock counts one as the project only when the registered checkout itself lists it (`.git/worktrees/<id>/gitdir` points back at it). A `.git` file that merely points at the checkout is not enough.
+- **`project_roots`** is a list of patterns. Each `*` stands for one folder level, and nothing else in a pattern is a wildcard. `~/work/*` is one root with the projects directly in it. `~/clients/*/*` is a root with a group level: `<root>/<group>/<project>`. There may be several roots.
+- **The name** of a checkout that a pattern finds is every part that a `*` stood for, joined with a dot: `~/work/app` is `app`, and `~/clients/acme/shop` is `acme.shop`. The group is part of the name, so `acme/shop` and `globex/shop` are two projects.
+- **`projects`** gives one checkout a name of your choice, here `shop`. It wins over the patterns, and that checkout then has only this name.
+
+What keeps two checkouts apart:
+
+- Before rlock grants a writable path, it works out which folders on this machine have the name, from `projects` and from every pattern. Links are resolved first, and names are compared without regard to capitals, because the name becomes a folder on disks that do not tell `App` from `app`.
+- If more than one folder has the name, none of them gets a writable path. `rlock run` and `rlock paths` name the folders and say how to solve it: give one of them a name under `projects`. This catches `~/work/acme.shop` beside `~/clients/acme/shop`, a project under two roots, and a name in `projects` that a pattern also makes.
+- One folder that two patterns find under two different names has the name of the pattern that is listed first.
+- A folder whose parts do not make a valid name, such as one with a space or a leading dot, is not registered by a pattern. `rlock paths` says so, and `projects` can still name it.
+
+The rest of the convention:
+
+- A name is letters, digits, `.`, `_` and `-`. It is the folder in `downloads` and in every `project` and `job` path, and the group in `worker.json`.
+- Linked Git worktrees may be anywhere. rlock counts one as the project only when the registered checkout itself lists it (`.git/worktrees/<id>/gitdir` points back at it). A `.git` file that merely points at the checkout is not enough.
 - If `.rlock.json` says another `project` than the registration, the queue and history keep the name of the file, as today. Paths go by the registration, and `rlock run` says that the two differ.
 
 Why a registration: the name a folder gives itself cannot be trusted. Without it, a folder could call itself `app` and get the writable folders of `app`.
@@ -133,7 +151,7 @@ The grant for a job, checked by rlock before it starts:
 
 1. The name exists on the running machine and its folder is there.
 2. The project is in `projects` of that entry, or the entry has none.
-3. For `write` other than `none`: the checkout is registered under `paths.projects`. A folder that is not registered only ever gets read-only paths.
+3. For `write` other than `none`: the checkout is registered, and no other folder on this machine has its name. A folder that is not registered only ever gets read-only paths.
 
 Read-only is the default because the common case is many readers of one copy, and a mistake in a shared folder costs every project a download.
 
@@ -261,7 +279,7 @@ Each step leaves the tests passing.
    - The state folder of an extension, and `extensions` as a reserved lock name.
    - `docs/configuration.md`, the Folders section of `docs/optional-parts.md`, `SECURITY.md`. Jobs do not change yet.
 2. **Jobs use names.** `-paths`, `use_paths`, `RLOCK_PATH_<NAME>` and `env`, for plain processes and containers, here and on the PC. `none` and `shared` only. Mounts in `/paths/<name>`. The nesting rule.
-3. **Projects.** `paths.projects`, the worktree check, then `write: project` and `job` with folders made through a handle.
+3. **Projects.** `paths.projects` and `paths.project_roots`, the check for two folders with one name, the worktree check, then `write: project` and `job` with folders made through a handle.
 4. **Extensions.** Handles for bundled ones, variables for third-party ones, `extensions` on an entry.
 5. **Comfort.** `{path:name}` in commands, `mount`, routing by names, registered names as keys in `remote.json`.
 6. **Cloud workers.** `paths` in `ec2-adhoc.json`, `spot.json` and `runpod.json`.
