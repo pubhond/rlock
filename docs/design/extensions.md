@@ -195,7 +195,7 @@ A frame is the only thing in a browser that really separates scripts. But the ca
 
 ## What is not in version 1
 
-- **A place where runs may go** (`-target`). EC2 and RunPod take part in deciding where a run goes, bring the project there and bring results back. Whether that fits is judged after the catalog is an extension, see [EC2](#ec2).
+- **A place where runs may go** (`-target`). EC2 and RunPod take part in deciding where a run goes, bring the project there and bring results back. That needs more than this contract has, so they stay in the core, see [EC2](#ec2).
 - Advice in the Claude Code hook.
 - A change to what `rlock run` does before or after a command.
 
@@ -203,7 +203,7 @@ These are left out until something needs them, because each is a promise to keep
 
 ## EC2
 
-**Decided: EC2 and RunPod stay in the core for now.** They do not fit the contract of version 1, and the part that would fit is the small part.
+EC2 and RunPod stay in the core for now. They do not fit the contract of version 1, and the part that would fit is the small part.
 
 What they are made of, and where it lives today:
 
@@ -230,21 +230,20 @@ An extension point for **a place where a run can go**. It would need, in a later
 3. A way to record its jobs in the history, so that `rlock job` and the dashboard show them like the others.
 4. The words for the hook's advice.
 
-Each of these is a promise to every extension, and today there would be one user of it that is compiled in anyway. So we do not add it to make EC2 look like an extension. The second computer over SSH (`-target pc`) is the same kind of thing, and the point should be designed against both when there is a real third place to add.
+Each of these is a promise to every extension, and today there would be one user of it that is compiled in anyway. So it is not added only to make EC2 look like an extension. The second computer over SSH (`-target pc`) is the same kind of thing, and the point should be designed against both when there is a real third place to add.
 
 **The question before a paid start stays in the core in any case.** It is a safety rule (an agent must not start a machine that costs money), and it has to hold when an extension is off, broken or slow. A place from an extension would declare `paid`, and the core would ask.
 
 ### What could be done without a new contract
 
-If a smaller core matters more than one place for one feature: `rlock ec2` and `rlock runpod` (status, list, collect, cancel, up, down) can become commands of a bundled extension with `ec2.json` and the other files as its switch, exactly as `features.catalog` still switches the catalog. Nothing is gained in what loads, since Go links the package either way. We would do this together with the place, not before.
+If a smaller core matters more than one place for one feature: `rlock ec2` and `rlock runpod` (status, list, collect, cancel, up, down) can become commands of a bundled extension with `ec2.json` and the other files as its switch, exactly as `features.catalog` still switches the catalog. Nothing is gained in what loads, since Go links the package either way. That is better done together with the place than before it.
 
-## Build steps
+## How it was built
 
 1. `ext`: manifest, rules, the switch in the config, `rlock extensions`.
 2. The bundled side: commands and help from manifests. Move the catalog's commands.
 3. Tools of `rlock mcp` from manifests. Move the catalog's.
 4. `/api/ext/<name>/` and `/api/extensions`. Move the catalog's requests and its page.
 5. The third-party side: the process adapter, the frame, background work, and `examples/extensions/hello` with its tests.
-6. Judge EC2.
 
-Each step leaves the tests passing, and every command, flag, exit code and file of today keeps working.
+Each step left the tests passing, and every command, flag, exit code and file from before keeps working.

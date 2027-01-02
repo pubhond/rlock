@@ -271,7 +271,7 @@ One name defined by an old setting and by `paths.data` with different folders on
 
 Each step leaves the tests passing.
 
-1. **Names and a view. Small, so it comes first.**
+1. **Names and a view.** This step is built, apart from the list on the dashboard.
    - `paths` in `match.Config`, read from the global config only, with `data.<name>.dir`, `write`, `projects`, `extensions`, `env` and `mount`.
    - One resolver that turns `paths.data`, `datasets_dir`, `downloads_dir`, `RLOCK_DATASETS` and `RLOCK_CACHE_*` into one list, with the source of each and the checks for names, `~/`, existence and differing doubles.
    - `OpenLibrary` and the default download folder ask the resolver. Their behaviour does not change.
@@ -285,11 +285,11 @@ Each step leaves the tests passing.
 6. **Cloud workers.** `paths` in `ec2-adhoc.json`, `spot.json` and `runpod.json`.
 7. **Maybe.** `"one_writer": true` on an entry, so that jobs that use it take turns. Cleanup of old `job` folders.
 
-## Open questions
+## Choices that later steps depend on
 
-1. **The words.** `paths`, `use_paths`, `-paths`, `RLOCK_PATH_<NAME>` and `/paths/<name>` in containers. They are hard to change later.
-2. **How strict a folder that is not registered is treated.** Proposed: read-only paths only. Looser: it may also use `shared` caches, which is what `RLOCK_CACHE` under `*` allows today.
-3. **Whether `project` and `job` output folders are wanted**, or `/artifacts` is enough and step 3 can wait.
-4. **Confining plain processes.** Proposed: never, and say so. The other choice is an experimental Landlock switch on Linux that will break some tools.
-5. **One library for models and datasets**, as now, or a second fixed name `models`.
-6. **Whether jobs that share a `project` folder should take turns** (step 7), or the convention is enough.
+- **The words** are `paths`, `use_paths`, `-paths`, `RLOCK_PATH_<NAME>` and `/paths/<name>` in containers. They are hard to change once jobs use them, so they are fixed with step 1.
+- **A folder that is not registered** gets read-only paths only. The looser rule, that it may also use `shared` caches, is what `RLOCK_CACHE` under `*` allows today, and that stays for caches that are set that way.
+- **`project` and `job` output folders** come with step 3. Until then `/artifacts` is the place for what a job makes.
+- **Plain processes are not confined**, and the docs say so. A Landlock switch on Linux would break some tools and would not exist on macOS.
+- **Models and datasets share one library**, as in the catalog. A second read-only name is one line of config for who wants it.
+- **Jobs that share a `project` folder do not take turns.** That is a convention until step 7 shows that it is needed.
