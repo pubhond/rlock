@@ -129,7 +129,7 @@ flowchart TD
 |---|---|
 | **Use it** | [Commands and logs](docs/commands.md) · [Dashboard](docs/dashboard.md) · [All settings](docs/configuration.md) |
 | **Set up your projects** | [Projects and the hook](docs/projects.md) · [Fast lane](docs/fast-lane.md) · [Several runs at once](docs/parallel.md) · [Resource limits](docs/resources.md) |
-| **Add more** | [Optional parts](docs/optional-parts.md) · [Detached, container and GPU jobs](docs/jobs.md) · [Downloads and datasets](docs/downloads.md) · [Catalog of models and datasets](docs/catalog.md) |
+| **Add more** | [Optional parts](docs/optional-parts.md) · [Detached, container and GPU jobs](docs/jobs.md) · [Downloads and datasets](docs/downloads.md) · [Catalog of models and datasets](docs/catalog.md) · [Extensions](docs/extensions.md) |
 | **Use other machines** | [A PC](docs/pc.md) · [Windows with WSL2](provisioning/README.md) · [EC2](provisioning/ec2/README.md) · [RunPod](docs/runpod.md) |
 
 ## 🔄 Update

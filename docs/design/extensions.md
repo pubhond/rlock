@@ -135,11 +135,11 @@ Both kinds sit behind the same Go interface in the core: for a third-party one, 
 
 ## What keeps a broken one from doing harm
 
-- A third-party call is a process in a group of its own. At its limit rlock stops the whole group and reports the call as failed. Output above the limit is cut and the call fails.
+- A third-party call is a process in a group of its own. At its limit rlock stops the whole group and reports the call as failed. An answer above 1 MB ends the call as failed, and only the first 2 KB of standard error are kept.
 - A call from the dashboard or MCP never holds the lock. Only `rlock run` does, and an extension that wants a turn calls it like anyone else.
 - A bundled extension's request handler runs behind a recover and the same time limit: a panic is one failed request.
 - A manifest that is wrong, or a program that is missing, switches that one extension off with one line on standard error, and in `rlock extensions`. Everything else works.
-- Background work runs under the dashboard, not under a job, and is stopped with it.
+- Background work runs under the dashboard, not under a job, and is stopped with it. One that ends is started again after 5 seconds, then 30 seconds, 2 minutes and 10 minutes, and at most 5 times an hour.
 
 What it does not do: a third-party extension is a program that runs as you, with your files and keys. rlock checks who may change it, not what it does. See [Trust](#trust).
 
@@ -147,12 +147,12 @@ What it does not do: a third-party extension is a program that runs as you, with
 
 `GET /api/extensions` lists the extensions that are on and have a dashboard part. The page adds their views to the navigation and their panels to the named page. Nothing else about an extension is in the page until you open one.
 
-Requests of an extension go to `/api/ext/<name>/...` and nowhere else; the core calls `http` for each. The rules that the dashboard already has stay around them: only local host names, and no changing request from another origin.
+Requests of an extension go to `/api/ext/<name>/...` and nowhere else; the core calls `http` for each. The rules that the dashboard already has stay around them: only local host names, and no changing request from another origin. Two more hold here, for GET as well, because a request starts a program: it must carry the header `X-Rlock-Page`, which only the dashboard's page sends and another website cannot add without being asked first, and the browser must not say that it comes from another site. Only GET and POST are passed on. An author is still told that a GET must not change anything.
 
 **Third-party: a frame that can reach nothing but its own backend.**
 
 - The view is `<iframe sandbox="allow-scripts">` of `/ext/<name>/frame`. That document is made by rlock: the extension's script and style are put inside it, with a small `rlock` object.
-- The answer carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'`. So the frame has an origin of its own even when someone opens its address directly, and it cannot fetch anything, show a picture from another website, send a form or open a window.
+- The answer carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`. So the frame has an origin of its own even when someone opens its address directly, and it cannot fetch anything, show a picture from another website, send a form or open a window.
 - Because its origin is not the dashboard's, the browser does not let it read the dashboard's page or the answer of any `/api/...` request, and the dashboard refuses its changing requests as coming from another origin.
 - The one way out is a message to the page around it: `rlock.get(path)` and `rlock.post(path, body)`. The page knows which frame spoke from the window that sent the message, not from what the message claims, and passes it to `/api/ext/<that name>/<path>` only. A path with `..` is refused.
 - `rlock` also gives the settings, the colours of the dashboard as CSS variables, a call when the dashboard has new data, and it tells the page how tall the frame wants to be.
@@ -162,7 +162,7 @@ Requests of an extension go to `/api/ext/<name>/...` and nowhere else; the core 
 - The dashboard page is served with `Content-Security-Policy: frame-src <its own address>/ext/`. Browsers apply the `frame-src` of the page around a frame to what is loaded into it.
 - By the text of the HTML and CSP specifications, a navigation is checked against the policy of the document that started it. For a frame that sends itself away that is the frame's own policy, where `default-src 'none'` stands in for `frame-src`.
 
-With both, the frame can only be sent to another `/ext/<name>/frame`, which is a page that changes nothing. We read this in the specifications. It is not tried in a real browser yet: the tests check that both headers are sent.
+With both, the frame can only be sent to another `/ext/<name>/frame`, which is a page that changes nothing. We read this in the specifications. It is not tried in a real browser yet: the tests check that both headers are sent. The messages between the example's frame and the page were tried in jsdom, which enforces neither `sandbox` nor a policy.
 
 **What the frame is for.** It protects the dashboard, its requests and the other extensions from an extension's page. It does not keep data from the extension's author: the backend of the same extension is a program with the network, and the page can hand it anything it sees of its own.
 
@@ -187,7 +187,7 @@ A frame is the only thing in a browser that really separates scripts. But the ca
 
 - Bundled extensions are part of rlock.
 - A third-party extension is **trusted code**: as much as a shell script you run. rlock does not sandbox its backend. The frame limits its page, not its program.
-- rlock refuses one whose folder, manifest or program can be changed by someone else (owned by another user, or writable by group or others), or whose `run` leaves the folder. That is a check against a careless install, not against the extension.
+- rlock refuses one that someone else can change: every folder from `extensions` down to the program, the manifest and the program must be owned by you or root, not writable by group or others, and not a link. `run` may not leave the folder. That is a check against a careless install, not against the extension.
 - Nothing in a project folder can add, enable or configure one. A job can still write into your config folder, as it can write anywhere you can: rlock does not separate a job from you, see [SECURITY.md](../../SECURITY.md).
 
 ## What is not in version 1
