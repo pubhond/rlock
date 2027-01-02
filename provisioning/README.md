@@ -37,7 +37,7 @@ The script leaves the Windows account name and the server's public key in `~/.ca
 
 To remove the access, run `Stop-Service sshd; Set-Service sshd -StartupType Disabled; Remove-NetFirewallRule -Name rlock-windows` in an administrator PowerShell.
 
-`test-windows-ssh.ps1`, `test-import.ps1` and `test-send.ps1` test these scripts with stand-ins for the Windows commands, in any PowerShell 7. `test-ubuntu.sh` tests the downloads of `ubuntu.sh`.
+`test-windows-ssh.ps1`, `test-import.ps1`, `test-start.ps1` and `test-send.ps1` test these scripts with stand-ins for the Windows commands, in any PowerShell 7. `test-ubuntu.sh` tests the downloads of `ubuntu.sh`.
 
 ## Scripts that you run on the PC
 

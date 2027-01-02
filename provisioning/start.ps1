@@ -2,8 +2,15 @@ param([Parameter(Mandatory)][ipaddress]$ListenAddress)
 $ErrorActionPreference = 'Stop'
 $ip = ((wsl.exe -d rlock -u root --cd / -- hostname -I) -split ' ')[0].Trim()
 if ($ip -notmatch '^172\.\d+\.\d+\.\d+$' -and $ip -notmatch '^192\.168\.\d+\.\d+$' -and $ip -notmatch '^10\.\d+\.\d+\.\d+$') { throw "Unexpected WSL address $ip" }
-netsh interface portproxy add v4tov4 listenport=2222 listenaddress=$ListenAddress connectport=2222 connectaddress=$ip
-if ($LASTEXITCODE -ne 0) { throw 'Failed to configure the runner port' }
+$open = $false
+for ($try = 0; !$open -and $try -lt 30; $try++) {
+  $null = netsh interface portproxy delete v4tov4 listenport=2222 listenaddress=$ListenAddress
+  netsh interface portproxy add v4tov4 listenport=2222 listenaddress=$ListenAddress connectport=2222 connectaddress=$ip
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to configure the runner port' }
+  Start-Sleep -Seconds 2
+  $open = [bool](Get-NetTCPConnection -LocalAddress $ListenAddress -LocalPort 2222 -State Listen -ErrorAction SilentlyContinue)
+}
+if (!$open) { Write-Host "Windows does not open port 2222 on $ListenAddress, so no jobs can come in. Check the network and the address, then sign in again." }
 if (!(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue)) {
   Write-Host 'Windows reports no processor temperature, so jobs keep all their threads when the PC is hot.'
 }
