@@ -120,7 +120,7 @@ What the frame can and cannot do:
 - The script is put into the frame's document. rlock writes `</` in it as `<\/`, which means the same inside a string; do not use it anywhere else.
 - The settings are not in the frame, because they may hold a key. Let the `http` call give the page what it needs of them.
 - **A GET must not change anything.** Use POST for that. rlock refuses requests that a browser sends from another website, and a GET that only reads is harmless even if one got through.
-- **Any program on this machine can make the requests of your page.** The dashboard has no login, and rlock cannot tell such a program from its page. So the `http` call must not hand out a secret, and must check what it is sent. A path is words of letters, digits, `_` and `-` with `/` between them; rlock refuses anything else.
+- The requests of your page need the [login of the dashboard](dashboard.md#sign-in), like all others; rlock checks that before it starts your program. A program that runs as the same user can still get in, and so can everyone when the login is switched off. So the `http` call must not hand out a secret, and must check what it is sent. A path is words of letters, digits, `_` and `-` with `/` between them; rlock refuses anything else.
 
 The frame protects the dashboard and other extensions from the page of an extension. It does not keep anything from the extension's author: the program behind it has the network.
 

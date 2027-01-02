@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/dashboard/dashtest"
 	"github.com/pubhond/rlock/ext"
 	"github.com/pubhond/rlock/match"
 )
@@ -71,7 +72,7 @@ type testServer struct {
 	Approve      func(ctx context.Context, host, name string) error
 }
 
-func (s testServer) Handler() http.Handler {
+func (s testServer) Handler(t testing.TB) http.Handler {
 	storeDir, now, approve = DefaultDir, time.Now, approveRequest
 	if s.CatalogDir != "" {
 		storeDir = func() string { return s.CatalogDir }
@@ -82,11 +83,11 @@ func (s testServer) Handler() http.Handler {
 	if s.Approve != nil {
 		approve = s.Approve
 	}
-	return dashboard.Server{LockRoot: s.LockRoot, GlobalConfig: s.GlobalConfig, Now: s.Now, Extensions: func(h ext.Host) *ext.Set {
+	return dashtest.SignedIn(t, dashboard.Server{LockRoot: s.LockRoot, GlobalConfig: s.GlobalConfig, Now: s.Now, Extensions: func(h ext.Host) *ext.Set {
 		// A broken or missing config leaves the catalog off.
 		cfg, _ := match.Load(s.GlobalConfig, "")
 		return ext.Load(cfg, s.GlobalConfig, []ext.Bundled{Extension}, h, ext.Taken{})
-	}}.Handler()
+	}})
 }
 
 // catalogServer builds a handler with a temp catalog dir, no remote hosts, and
@@ -99,7 +100,7 @@ func catalogServer(t *testing.T) http.Handler {
 		CatalogDir:   t.TempDir(),
 		GlobalConfig: catalogConfig(t),
 		Now:          func() time.Time { return now },
-	}.Handler()
+	}.Handler(t)
 }
 
 func request(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -108,7 +109,6 @@ func request(t *testing.T, h http.Handler, method, path, body string) *httptest.
 	if method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set(dashboard.PageHeader, "1")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -229,7 +229,7 @@ func TestCatalogAvailability(t *testing.T) {
 		}
 	}
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)
-	h := testServer{LockRoot: t.TempDir(), CatalogDir: catalogDir, GlobalConfig: config, Now: func() time.Time { return now }}.Handler()
+	h := testServer{LockRoot: t.TempDir(), CatalogDir: catalogDir, GlobalConfig: config, Now: func() time.Time { return now }}.Handler(t)
 	var listed listedCatalog
 	getJSON(t, h, "/api/ext/catalog/entries", &listed)
 	if listed.Error != "" {
@@ -260,7 +260,7 @@ func TestConfigEndpoint(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "remote.json"), []byte(`{"host":"pc","hosts":["pc","gpu"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := testServer{LockRoot: t.TempDir(), CatalogDir: t.TempDir(), GlobalConfig: config}.Handler()
+	h := testServer{LockRoot: t.TempDir(), CatalogDir: t.TempDir(), GlobalConfig: config}.Handler(t)
 	var got struct {
 		Hosts     []string `json:"hosts"`
 		Providers []string `json:"providers"`
@@ -315,7 +315,7 @@ func TestTokenDoesNotPolluteCatalog(t *testing.T) {
 	t.Setenv("HOME", home)
 	// The token lives beside the catalog directory, so the store never lists it.
 	dir := DefaultDir()
-	h := testServer{LockRoot: t.TempDir(), CatalogDir: dir, GlobalConfig: catalogConfig(t)}.Handler()
+	h := testServer{LockRoot: t.TempDir(), CatalogDir: dir, GlobalConfig: catalogConfig(t)}.Handler(t)
 	if rec := request(t, h, "POST", "/api/ext/catalog/token", `{"provider":"huggingface","token":"secret"}`); rec.Code != http.StatusOK {
 		t.Fatalf("set token = %d: %s", rec.Code, rec.Body)
 	}
@@ -328,7 +328,7 @@ func TestTokenDoesNotPolluteCatalog(t *testing.T) {
 
 func TestCatalogFeatureOff(t *testing.T) {
 	registerFake()
-	h := testServer{LockRoot: t.TempDir(), CatalogDir: t.TempDir()}.Handler()
+	h := testServer{LockRoot: t.TempDir(), CatalogDir: t.TempDir()}.Handler(t)
 	for _, path := range []string{"entries", "config", "providers"} {
 		if rec := request(t, h, "GET", "/api/ext/catalog/"+path, ""); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s with the catalog off = %d, want %d", path, rec.Code, http.StatusNotFound)
@@ -351,7 +351,7 @@ func TestCatalogFeatureOff(t *testing.T) {
 }
 
 func TestFeaturesEndpoint(t *testing.T) {
-	h := testServer{LockRoot: t.TempDir()}.Handler()
+	h := testServer{LockRoot: t.TempDir()}.Handler(t)
 	var off struct {
 		Catalog  bool `json:"catalog"`
 		Datasets bool `json:"datasets"`
@@ -374,7 +374,6 @@ func TestCatalogContentType(t *testing.T) {
 	h := catalogServer(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "http://127.0.0.1:7373/api/ext/catalog/entries", strings.NewReader(`{"name":"x","provider":"catalog-test","ref":"x"}`))
-	req.Header.Set(dashboard.PageHeader, "1")
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("POST without Content-Type = %d, want %d", rec.Code, http.StatusUnsupportedMediaType)
@@ -415,7 +414,7 @@ func TestCatalogHostDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)
-	h := testServer{LockRoot: t.TempDir(), CatalogDir: catalogDir, GlobalConfig: config, Now: func() time.Time { return now }}.Handler()
+	h := testServer{LockRoot: t.TempDir(), CatalogDir: catalogDir, GlobalConfig: config, Now: func() time.Time { return now }}.Handler(t)
 	var listed struct {
 		Entries []listedEntry `json:"entries"`
 		Hosts   []struct {
@@ -451,7 +450,7 @@ func TestCatalogCorruptEntryStillServes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(catalogDir, "bad.json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h := testServer{LockRoot: t.TempDir(), CatalogDir: catalogDir, GlobalConfig: catalogConfig(t)}.Handler()
+	h := testServer{LockRoot: t.TempDir(), CatalogDir: catalogDir, GlobalConfig: catalogConfig(t)}.Handler(t)
 	var listed struct {
 		Entries   []listedEntry `json:"entries"`
 		Error     string        `json:"error"`
@@ -558,7 +557,7 @@ func TestApproveShowsAtOnce(t *testing.T) {
 		}
 		say("queued")
 		return nil
-	}}.Handler()
+	}}.Handler(t)
 	state := func() string {
 		var listed struct {
 			Entries []struct{ State string }

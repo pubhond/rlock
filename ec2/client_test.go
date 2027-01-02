@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/dashboard/dashtest"
 	"github.com/pubhond/rlock/ec2"
 	"github.com/pubhond/rlock/remote"
 )
@@ -48,7 +49,7 @@ func TestPersonalConfiguration(t *testing.T) {
 			if tc.data == "" && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal(err)
 			}
-			handler := dashboard.Server{GlobalConfig: config, Now: time.Now}.Handler()
+			handler := dashtest.SignedIn(t, dashboard.Server{GlobalConfig: config, Now: time.Now})
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "http://localhost/api/ec2", nil))
 			if !strings.Contains(w.Body.String(), tc.body) {

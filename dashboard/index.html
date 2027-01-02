@@ -6037,10 +6037,24 @@
       }
       const keepPlace = () => history.replaceState({ y: scrollY }, "");
 
+      // The half of the login that this page keeps. The other half is a cookie that no script can read.
+      // Without a login any value passes.
+      function pageKey() {
+        try {
+          return localStorage.getItem("rlock-page") || "1";
+        } catch {
+          return "1";
+        }
+      }
+      // A browser that is not signed in any more goes to the page of the login.
+      function signedOut(answer) {
+        if (answer.status === 401) location.replace("login");
+      }
       async function get(path, limit = 10 * SECOND) {
         const signal = AbortSignal.timeout(limit);
         try {
-          const answer = await fetch("api/" + path, { signal, headers: { "X-Rlock-Page": "1" } });
+          const answer = await fetch("api/" + path, { signal, headers: { "X-Rlock-Page": pageKey() } });
+          signedOut(answer);
           if (!answer.ok) throw new Error((await answer.text()).trim() || answer.statusText);
           return { data: await answer.json(), from: answer.headers.get("X-Rlock-Local") };
         } catch (err) {
@@ -6059,10 +6073,11 @@
         try {
           const answer = await fetch("api/" + path, {
             method: "POST",
-            headers: { "Content-Type": "application/json", "X-Rlock-Page": "1" },
+            headers: { "Content-Type": "application/json", "X-Rlock-Page": pageKey() },
             body: JSON.stringify(body),
             signal,
           });
+          signedOut(answer);
           if (!answer.ok) throw new Error((await answer.text()).trim() || answer.statusText);
           return await answer.json();
         } catch (err) {

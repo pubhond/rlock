@@ -89,9 +89,11 @@ type Config struct {
 	// Extensions switches extensions on by name: true, false, or their settings with "on".
 	Extensions     map[string]json.RawMessage `json:"extensions,omitempty"`
 	DashboardHosts []string                   `json:"dashboard_hosts,omitempty"`
-	DownloadsDir   string                     `json:"downloads_dir,omitempty"` // for downloads without -to
-	DatasetsDir    string                     `json:"datasets_dir,omitempty"`  // the dataset library
-	Paths          Paths                      `json:"paths,omitzero"`          // named folders, see paths.go
+	// DashboardLogin false switches the login of the dashboard off. Only the global config may.
+	DashboardLogin *bool  `json:"dashboard_login,omitempty"`
+	DownloadsDir   string `json:"downloads_dir,omitempty"` // for downloads without -to
+	DatasetsDir    string `json:"datasets_dir,omitempty"`  // the dataset library
+	Paths          Paths  `json:"paths,omitzero"`          // named folders, see paths.go
 	// How the catalog queue of this machine works.
 	CatalogParallel    int      `json:"catalog_parallel,omitempty"`     // downloads at once, 2 when not set
 	CatalogBudget      string   `json:"catalog_budget,omitempty"`       // size the library may reach, such as 100g
@@ -182,6 +184,7 @@ func Load(globalPath, cwd string) (Config, error) {
 		}
 		if p == globalPath {
 			cfg.Features, cfg.DashboardHosts = layer.Features, layer.DashboardHosts
+			cfg.DashboardLogin = layer.DashboardLogin
 			cfg.Extensions = layer.Extensions
 			cfg.DownloadsDir, cfg.DatasetsDir = layer.DownloadsDir, layer.DatasetsDir
 			cfg.Paths = layer.Paths

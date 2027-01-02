@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/dashboard/dashtest"
 	"github.com/pubhond/rlock/ext"
 	"github.com/pubhond/rlock/ext/exttest"
 	"github.com/pubhond/rlock/match"
@@ -30,15 +31,14 @@ var brokenOne = ext.Bundled{
 func withHello(t *testing.T, config string) http.Handler {
 	t.Helper()
 	globalConfig, _ := exttest.Install(t, "../examples/extensions/hello", config)
-	return dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: globalConfig, Extensions: func(h ext.Host) *ext.Set {
+	return dashtest.SignedIn(t, dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: globalConfig, Extensions: func(h ext.Host) *ext.Set {
 		cfg, _ := match.Load(globalConfig, "")
 		return ext.Load(cfg, globalConfig, []ext.Bundled{brokenOne}, h, ext.Taken{})
-	}}.Handler()
+	}})
 }
 
 func ask(h http.Handler, method, path, body string, headers ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "http://127.0.0.1:7373"+path, strings.NewReader(body))
-	req.Header.Set(dashboard.PageHeader, "1")
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -110,11 +110,11 @@ func TestOnlyThePageAsksAnExtension(t *testing.T) {
 	}{
 		"the page":                       {"GET", []string{"Sec-Fetch-Site", "same-origin"}, 200},
 		"a program without a browser":    {"GET", nil, 200},
-		"no header of the page":          {"GET", []string{dashboard.PageHeader, ""}, 403},
+		"not the key of the page":        {"GET", []string{dashboard.PageHeader, "1"}, 401},
 		"another website":                {"GET", []string{"Sec-Fetch-Site", "cross-site"}, 403},
 		"another site of this machine":   {"GET", []string{"Sec-Fetch-Site", "same-site"}, 403},
-		"an address typed by hand":       {"GET", []string{"Sec-Fetch-Site", "none", dashboard.PageHeader, ""}, 403},
-		"the question before a request":  {"OPTIONS", []string{dashboard.PageHeader, "", "Origin", "https://other.example", "Access-Control-Request-Headers", "x-rlock-page"}, 403},
+		"an address typed by hand":       {"GET", []string{"Sec-Fetch-Site", "none"}, 403},
+		"the question before a request":  {"OPTIONS", []string{dashboard.PageHeader, "1", "Origin", "https://other.example", "Access-Control-Request-Headers", "x-rlock-page"}, 401},
 		"a POST from another website":    {"POST", []string{"Origin", "https://other.example", "Sec-Fetch-Site", "cross-site"}, 403},
 		"a frame of an extension itself": {"GET", []string{"Origin", "null", "Sec-Fetch-Site", "cross-site"}, 403},
 	}
@@ -216,7 +216,6 @@ func TestPathOfAnExtensionRequest(t *testing.T) {
 	h := withHello(t, `{"extensions":{"hello":true}}`)
 	for _, path := range []string{"..%2f..%2fstatus", "last%3Fq=1", "a%20b", "last%2f", "last.json", "%2e%2e"} {
 		req := httptest.NewRequest("GET", "http://127.0.0.1:7373/api/ext/hello/"+path, nil)
-		req.Header.Set(dashboard.PageHeader, "1")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNotFound {
@@ -229,7 +228,7 @@ func TestPathOfAnExtensionRequest(t *testing.T) {
 // program on this machine. So they are not in it.
 func TestFrameHasNoSettings(t *testing.T) {
 	h := withHello(t, `{"extensions":{"hello":{"on":true,"greeting":"kept-apart"}}}`)
-	rec := ask(h, "GET", "/ext/hello/frame?view=hello", "", dashboard.PageHeader, "")
+	rec := ask(h, "GET", "/ext/hello/frame?view=hello", "")
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), "kept-apart") {
 		t.Errorf("%d, and the settings are in the frame: %v", rec.Code, strings.Contains(rec.Body.String(), "kept-apart"))
 	}
@@ -241,10 +240,10 @@ func TestExtensionIsBusy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "hello.sh"), []byte("#!/bin/sh\nsleep 0.5\necho '{\"status\":200,\"body\":1}'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h := dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: globalConfig, Extensions: func(host ext.Host) *ext.Set {
+	h := dashtest.SignedIn(t, dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: globalConfig, Extensions: func(host ext.Host) *ext.Set {
 		cfg, _ := match.Load(globalConfig, "")
 		return ext.Load(cfg, globalConfig, nil, host, ext.Taken{})
-	}}.Handler()
+	}})
 	codes := make(chan int, 8)
 	for range 8 {
 		go func() { codes <- ask(h, "GET", "/api/ext/hello/last", "").Code }()

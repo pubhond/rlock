@@ -149,7 +149,7 @@ What it does not do: a third-party extension is a program that runs as you, with
 
 Requests of an extension go to `/api/ext/<name>/...` and nowhere else; the core calls `http` for each. The rules that the dashboard already has stay around them: only local host names, and no changing request from another origin. Two more hold here, for GET as well, because a request starts a program: it must carry the header `X-Rlock-Page`, which only the dashboard's page sends and another website cannot add without being asked first, and the browser must not say that it comes from another site. Only GET and POST are passed on. An author is still told that a GET must not change anything. At most 4 requests of one third-party extension run at once; more get `429`.
 
-These rules are about browsers. **A program on the same machine is not a browser**: it can send the header, and so make every request that the page can, also those of the catalog that change something (a request, an approval, a token). The dashboard has no login and never had one; what is new is that some of its requests write. A secret in the page would not help, since the same program can fetch the page.
+These rules are about browsers. A program on the same machine is not a browser: it can send any header. Against that stands the [login of the dashboard](../dashboard.md#sign-in), which every request passes first, also those of the frames and of the catalog that change something. The frame's document and a bundled script are loaded by address, so they need the cookie only; they hold nothing of the user. A frame never holds either part of the login: the page around it makes its requests.
 
 **Third-party: a frame that can reach nothing but its own backend.**
 

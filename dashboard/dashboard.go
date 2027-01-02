@@ -56,28 +56,49 @@ type Server struct {
 	Now          func() time.Time
 	// Extensions finds the extensions that are on, with what the dashboard gives them.
 	Extensions func(ext.Host) *ext.Set
+	// KeyFile holds the key of the login. Empty means dashboard.key beside GlobalConfig.
+	KeyFile string
 }
 
 func (s Server) Handler() http.Handler {
 	s.Store.Cache = &history.Cache{}
-	library, forget := s.library()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.index)
-	mux.HandleFunc("GET /api/runs", s.runs)
-	mux.HandleFunc("GET /api/status", s.status)
-	mux.HandleFunc("GET /api/worker", s.workerStatus())
-	mux.HandleFunc("GET /api/datasets", s.datasets(library))
-	mux.HandleFunc("GET /api/ec2", s.ec2Status())
-	mux.HandleFunc("GET /api/advice", s.advice)
-	mux.HandleFunc("GET /api/waiting", s.waiting)
-	mux.HandleFunc("GET /api/hours", s.hours)
-	mux.HandleFunc("GET /api/features", s.features)
+	for _, r := range s.routes() {
+		mux.HandleFunc(r.pattern, r.handle)
+	}
+	cfg := s.config()
+	var inner http.Handler = mux
+	if cfg.DashboardLogin == nil || *cfg.DashboardLogin {
+		inner = s.login(mux)
+	}
+	return localOnly(http.NewCrossOriginProtection().Handler(inner), cfg.DashboardHosts)
+}
+
+type route struct {
+	pattern string
+	handle  http.HandlerFunc
+}
+
+// routes is everything that the dashboard answers, apart from the login that stands before it.
+func (s Server) routes() []route {
+	library, forget := s.library()
 	host := ext.Host{GlobalConfig: s.GlobalConfig, Library: library, Forget: forget}
-	mux.HandleFunc("GET /api/extensions", s.listExtensions(host))
-	mux.HandleFunc("GET /ext/{name}/script.js", s.extensionScript(host))
-	mux.HandleFunc("GET /ext/{name}/frame", s.extensionFrame(host))
-	mux.HandleFunc("/api/ext/{name}/{path...}", s.extensionRequest(host))
-	return localOnly(http.NewCrossOriginProtection().Handler(mux), s.config().DashboardHosts)
+	return []route{
+		{"GET /{$}", s.index},
+		{"GET /api/runs", s.runs},
+		{"GET /api/status", s.status},
+		{"GET /api/worker", s.workerStatus()},
+		{"GET /api/datasets", s.datasets(library)},
+		{"GET /api/ec2", s.ec2Status()},
+		{"GET /api/advice", s.advice},
+		{"GET /api/waiting", s.waiting},
+		{"GET /api/hours", s.hours},
+		{"GET /api/features", s.features},
+		{"GET /api/extensions", s.listExtensions(host)},
+		{"GET /ext/{name}/script.js", s.extensionScript(host)},
+		{"GET /ext/{name}/frame", s.extensionFrame(host)},
+		{"/api/ext/{name}/{path...}", s.extensionRequest(host)},
+	}
 }
 
 func (s Server) index(w http.ResponseWriter, r *http.Request) {

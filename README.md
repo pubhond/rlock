@@ -44,7 +44,7 @@ heavy: HELD by my-app (`sleep 20`, pid 47344) for 2s
 - Codex uses the hook only after you approve it there with `/hooks`.
 - The hook knows common test and build commands. For your own scripts, run `rlock init` in the project and [add them](docs/projects.md).
 
-**4. Watch the queue.** Run `rlock dashboard` and open [127.0.0.1:7373](http://127.0.0.1:7373). On macOS, `rlock service install` keeps it running.
+**4. Watch the queue.** Run `rlock dashboard` and open the link that it prints, which signs your browser in at [127.0.0.1:7373](http://127.0.0.1:7373). On macOS, `rlock service install` keeps it running.
 
 ✨ **And then**
 

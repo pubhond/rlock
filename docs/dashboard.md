@@ -1,6 +1,6 @@
 # 📊 Monitor jobs
 
-Run `rlock dashboard` and open [the local dashboard](http://127.0.0.1:7373). On macOS you can keep it running at login.
+Run `rlock dashboard` and open the link that it prints. The link [signs the browser in](#sign-in); after that [the local dashboard](http://127.0.0.1:7373) opens by itself. On macOS you can keep it running at login.
 
 ```
 rlock service install
@@ -18,9 +18,37 @@ The dashboard accepts the `r.lock` host name and prints that URL once it resolve
 
 Logs go to `~/.local/state/rlock/dashboard.log`. After installing a new rlock build, run `rlock service install` again to restart the dashboard on it.
 
+## Sign in
+
+The dashboard shows your commands and folders, and with the [catalog](catalog.md) it can start downloads and store a token. So a browser has to sign in once:
+
+```
+rlock dashboard link
+```
+
+prints a link such as `http://127.0.0.1:7373/login#key=...`. Open it in the browser. The browser then stays signed in, also when the dashboard or the machine restarts, for 400 days.
+
+- **In a terminal**, `rlock dashboard` prints the same link when it starts. Where its output goes to a log (the service on macOS, a container), it only prints which command to run, so that the key is in no log.
+- **In a container**, run the command inside it: `docker exec <container> rlock dashboard link`. Give `-addr` the address that your browser uses if it is another one, such as `-addr 127.0.0.1:8080` for a published port. Behind a proxy with a name from `dashboard_hosts`, keep everything from `/login#key=` on and put your address before it. The page of the login also takes a pasted link or key.
+- **A new key**: `rlock dashboard link -new` replaces it. Every browser is signed out at once, without a restart, and the new link signs one in again. Do this when the link went somewhere it should not.
+- **After an update** from a version without the login, an open dashboard shows the page of the login with this command. Nothing else changes.
+
+How it works:
+
+- The key is 32 random bytes in `dashboard.key` beside `config.json`, readable by you only. rlock refuses a key file that others can read.
+- The key stands after the `#` of the link. A browser sends that part to no server and puts it in no `Referer`, and the page of the login takes it out of the address bar and the history at once. It is sent once, in the body of a request, and the dashboard writes no log of requests.
+- The browser gets two values that are made from the key, and not the key itself: a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, named after the port, such as `rlock_7373`), and a second value that the page keeps for this address and port and sends with every request. Reading data and changing anything needs both. The cookie alone loads only the empty page and the scripts of extensions.
+- The checks from before stay on top: only local host names, no request from another website, and the header of the page for extensions.
+
+The reasons are in the [design](design/login.md). What the login does not do is in [SECURITY.md](../SECURITY.md): a program that runs as you can read the key, and plain HTTP protects nothing on a network.
+
+`"dashboard_login": false` in the global `config.json` switches the login off, for a dashboard behind a login of your own. rlock says so when the dashboard starts. A project's `.rlock.json` cannot switch it off.
+
+Nothing else reads the dashboard's address: the commands of rlock and `rlock mcp` read the files directly. A script of your own that asks `/api/...` has to send the cookie and the header `X-Rlock-Page` of a signed-in browser, or better use `rlock status -json` and the other commands.
+
 ## Choose a view
 
-`rlock dashboard` serves a local page (loopback only. Other `Host` headers are refused, apart from names listed in `dashboard_hosts` in `config.json`, for a proxy of your own. The page has no login, so never open it to a public network) with these views:
+`rlock dashboard` serves a local page (loopback only. Other `Host` headers are refused, apart from names listed in `dashboard_hosts` in `config.json`, for a proxy of your own. The page [asks for a login](#sign-in) but speaks plain HTTP, so never open it to a public network) with these views:
 
 - **Now**: what runs and waits on each machine, and whether something needs a look. A drawing of the last 3 hours shows each job as a band while it ran, and below them the number of jobs that waited. Open a job for its command, folder, usual run time, the jobs it waits behind and why it takes the lock. Fold a machine with the arrows in its heading to give the others its width. The strip that stays shows its state and job counts, and a click opens it again. The browser remembers this. A machine that cannot be reached and has no jobs starts folded.
 - **Jobs**: every job of the last 30 days, 20 to a page, with search, filters and sorting. Pick a day to see what ended on it. A finished job also shows which jobs it waited behind and, when a job on the PC did not pass, where its output was saved.

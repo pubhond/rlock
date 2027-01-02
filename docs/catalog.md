@@ -52,7 +52,7 @@ The machine that downloads needs the token, so with `-pc` or `-host` that is the
 {"huggingface": "hf_..."}
 ```
 
-Make that file with mode `0600`, or use the Configure page of the dashboard for the machine that runs it. The token goes to huggingface.co only, after it refused a request without one, and not to the servers it redirects to.
+Make that file with mode `0600`, or use the Configure page of the dashboard for the machine that runs it. Storing a token, asking for a download and approving one on the dashboard need its [login](dashboard.md#sign-in). The token goes to huggingface.co only, after it refused a request without one, and not to the servers it redirects to.
 
 ## Several hosts
 

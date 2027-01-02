@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pubhond/rlock/dashboard"
+	"github.com/pubhond/rlock/dashboard/dashtest"
 	"github.com/pubhond/rlock/history"
 	"github.com/pubhond/rlock/history/historytest"
 )
@@ -25,7 +26,7 @@ func BenchmarkServer(b *testing.B) {
 	if err := historytest.Fill(store, historytest.Runs(10_000, now)); err != nil {
 		b.Fatal(err)
 	}
-	h := dashboard.Server{Store: store, LockRoot: filepath.Join(dir, "locks"), GlobalConfig: config, Now: clock}.Handler()
+	h := dashtest.SignedIn(b, dashboard.Server{Store: store, LockRoot: filepath.Join(dir, "locks"), GlobalConfig: config, Now: clock})
 	for name, path := range map[string]string{
 		"RunsAll":    "/api/runs?days=30",
 		"RunsRecent": "/api/runs?days=30&ended_within=3605s",

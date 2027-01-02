@@ -8,3 +8,12 @@ func LookEvery(t interface{ Cleanup(func()) }, d time.Duration) {
 	backgroundLook = d
 	t.Cleanup(func() { backgroundLook = old })
 }
+
+// Patterns are the routes of the dashboard, as the mux knows them.
+func Patterns() []string {
+	var all []string
+	for _, r := range (Server{}).routes() {
+		all = append(all, r.pattern)
+	}
+	return all
+}

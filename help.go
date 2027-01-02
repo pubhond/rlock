@@ -567,9 +567,12 @@ func pages(s, mine setup) []page {
 			examples: []example{{"draw", "open the plots in the browser"}, {"draw -o jobs.html", "write them to a file and do not open it"}},
 		},
 		{
-			name: "dashboard", group: "See what happens", short: "show the queue and the history in a browser", usage: []string{"dashboard [-addr " + dashboard.DefaultAddr + "]"},
-			text:     []string{"It runs until you stop it. The page has no login, so keep it on 127.0.0.1."},
-			examples: []example{{"dashboard", "serve the page on http://" + dashboard.DefaultAddr}},
+			name: "dashboard", group: "See what happens", short: "show the queue and the history in a browser", usage: []string{"dashboard [-addr " + dashboard.DefaultAddr + "]", "dashboard link [-new] [-addr " + dashboard.DefaultAddr + "]"},
+			text: []string{
+				"It runs until you stop it. A browser has to sign in once: in a terminal the dashboard prints a link for that, and rlock dashboard link prints it again.",
+				"The link is a key, kept in " + dashboard.KeyName + " beside config.json. link -new replaces it, which signs every browser out.",
+			},
+			examples: []example{{"dashboard", "serve the page on http://" + dashboard.DefaultAddr}, {"dashboard link", "print the link that signs a browser in"}},
 		},
 		{
 			name: "gpu", group: "See what happens", short: "show the GPUs, their jobs and their queue", usage: []string{"gpu status " + pc + "[-json]"}, needs: []need{needGPU},
