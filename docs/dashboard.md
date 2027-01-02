@@ -36,7 +36,7 @@ prints a link such as `http://127.0.0.1:7373/login#key=...`. Open it in the brow
 How it works:
 
 - The key is 32 random bytes in `dashboard.key` beside `config.json`, readable by you only. rlock refuses a key file that others can read.
-- The key stands after the `#` of the link. A browser sends that part to no server and puts it in no `Referer`, and the page of the login takes it out of the address bar at once and replaces the entry in the history. Whether a browser keeps the first address somewhere else was not tried. It is sent once, in the body of a request, and the dashboard writes no log of requests.
+- The key stands after the `#` of the link. A browser sends that part to no server and puts it in no `Referer`, and the page of the login takes it out of the address bar at once and replaces the entry in the history. Tried in headless Chromium: going back does not show the key. What a desktop browser keeps in its own history was not tried. It is sent once, in the body of a request, and the dashboard writes no log of requests.
 - The browser gets two values that are made from the key, and not the key itself: a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, named after the port, such as `rlock_7373`), and a second value that the page keeps for this address and port and sends with every request. Reading data and changing anything needs both. The cookie alone loads only the page without data and the page code of extensions. No other page can show the dashboard in a frame.
 - The checks from before stay on top: only local host names, no request from another website, and the header of the page for extensions.
 

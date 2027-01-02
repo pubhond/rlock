@@ -165,7 +165,7 @@ These rules are about browsers. A program on the same machine is not a browser: 
 - The dashboard page is served with `Content-Security-Policy: frame-src <its own address>/ext/`. Browsers apply the `frame-src` of the page around a frame to what is loaded into it.
 - By the text of the HTML and CSP specifications, a navigation is checked against the policy of the document that started it. For a frame that sends itself away that is the frame's own policy, where `default-src 'none'` stands in for `frame-src`.
 
-With both, the frame can only be sent to an address under `/ext/` of the dashboard: another frame document or the script of a bundled extension, and neither changes anything. We read this in the specifications. It is not tried in a real browser yet: the tests check that both headers are sent. The messages between the example's frame and the page were tried in jsdom, which enforces neither `sandbox` nor a policy.
+With both, the frame can only be sent to an address under `/ext/` of the dashboard: another frame document or the script of a bundled extension, and neither changes anything. We read this in the specifications. Tried by hand in headless Chromium 161 with the example: the frame cannot open another website or the dashboard, cannot send a request itself, cannot read the storage of the page and cannot move the page around it. The tests check that both headers are sent.
 
 **What the frame is for.** It protects the dashboard, its requests and the other extensions from an extension's page. It does not keep data from the extension's author: the backend of the same extension is a program with the network, and the page can hand it anything it sees of its own.
 
