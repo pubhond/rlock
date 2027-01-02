@@ -82,3 +82,76 @@ func wait(t *testing.T, what string, ok func() bool) {
 		}
 	}
 }
+
+// greeter is compiled in and notes with which greeting its background work was started.
+type greeter struct {
+	ext.Extension
+	greeting string
+	started  chan<- string
+}
+
+func (g greeter) Background(ctx context.Context) error {
+	g.started <- g.greeting
+	<-ctx.Done()
+	g.started <- "stopped " + g.greeting
+	return nil
+}
+
+// Background work is started anew when its settings change, and stopped when it is switched off.
+func TestBackgroundFollowsTheConfig(t *testing.T) {
+	dashboard.LookEvery(t, 20*time.Millisecond)
+	globalConfig := filepath.Join(t.TempDir(), "config.json")
+	write := func(config string) {
+		t.Helper()
+		if err := os.WriteFile(globalConfig+".new", []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(globalConfig+".new", globalConfig); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"extensions":{"greeter":{"on":true,"greeting":"one"}}}`)
+	started := make(chan string, 10)
+	one := ext.Bundled{
+		Manifest: []byte(`{"name":"greeter","api":1,"settings":[{"name":"greeting","about":"a word"}],"background":{}}`),
+		New: func(_ ext.Host, settings map[string]json.RawMessage) ext.Extension {
+			var greeting string
+			json.Unmarshal(settings["greeting"], &greeting)
+			return greeter{greeting: greeting, started: started}
+		},
+	}
+	srv := dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: globalConfig, Extensions: func(h ext.Host) *ext.Set {
+		cfg, _ := match.Load(globalConfig, "")
+		return ext.Load(cfg, globalConfig, []ext.Bundled{one}, h, ext.Taken{})
+	}}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { srv.Background(ctx); close(done) }()
+	next := func(want string) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("waited in vain for %q", want)
+		}
+	}
+	next("one")
+	write(`{"extensions":{"greeter":{"on":true,"greeting":"two"}}}`)
+	next("stopped one")
+	next("two")
+	write(`{"extensions":{"greeter":false}}`)
+	next("stopped two")
+	write(`{"extensions":{"greeter":{"on":true,"greeting":"three"}}}`)
+	next("three")
+	stop()
+	next("stopped three")
+	<-done
+	select {
+	case got := <-started:
+		t.Errorf("unchanged settings started it again: %q", got)
+	default:
+	}
+}
