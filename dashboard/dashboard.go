@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/ext"
 	"github.com/pubhond/rlock/fastlane"
 	"github.com/pubhond/rlock/history"
 	"github.com/pubhond/rlock/lock"
@@ -49,24 +49,13 @@ type Advice struct {
 	fastlane.Verdict
 }
 
-// catalogEntry is one catalog entry with the hosts where a dataset of that
-// name is available.
-type catalogEntry struct {
-	catalog.Entry
-	Available []string `json:"available"` // hosts where it is ready
-	Places    []place  `json:"places"`
-	State     string   `json:"state"`
-	Summary   string   `json:"summary"`
-}
-
 type Server struct {
 	Store        history.Store
 	LockRoot     string
 	GlobalConfig string
-	CatalogDir   string
 	Now          func() time.Time
-	// Approve lets a waiting catalog request on a host go ahead.
-	Approve func(ctx context.Context, host, name string) error
+	// Extensions finds the extensions that are on, with what the dashboard gives them.
+	Extensions func(ext.Host) *ext.Set
 }
 
 func (s Server) Handler() http.Handler {
@@ -83,12 +72,10 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/waiting", s.waiting)
 	mux.HandleFunc("GET /api/hours", s.hours)
 	mux.HandleFunc("GET /api/features", s.features)
-	mux.HandleFunc("GET /api/catalog", s.catalog(library))
-	mux.HandleFunc("GET /api/providers", s.providers)
-	mux.HandleFunc("POST /api/catalog", s.addCatalog)
-	mux.HandleFunc("POST /api/catalog/approve", s.approve(library, forget))
-	mux.HandleFunc("GET /api/config", s.configPanel)
-	mux.HandleFunc("POST /api/config/token", s.setToken)
+	host := ext.Host{GlobalConfig: s.GlobalConfig, Library: library, Forget: forget}
+	mux.HandleFunc("GET /api/extensions", s.listExtensions(host))
+	mux.HandleFunc("GET /ext/{name}/script.js", s.extensionScript(host))
+	mux.HandleFunc("/api/ext/{name}/{path...}", s.extensionRequest(host))
 	return localOnly(http.NewCrossOriginProtection().Handler(mux), s.config().DashboardHosts)
 }
 
@@ -433,164 +420,6 @@ func (s Server) datasets(library func(context.Context) remote.LibraryReport) htt
 		}
 		writeJSON(w, library(context.WithoutCancel(r.Context())))
 	}
-}
-
-// catalogStore is the on-disk catalog, in CatalogDir or the default place.
-func (s Server) catalogStore() catalog.Store {
-	dir := s.CatalogDir
-	if dir == "" {
-		dir = catalog.DefaultDir()
-	}
-	return catalog.Store{Dir: dir}
-}
-
-// catalog lists every stored entry and whatever the hosts have or were asked
-// for, each with how far it is on every host.
-// It only contacts hosts when datasets are switched on, and is itself behind
-// the "catalog" feature.
-func (s Server) catalog(library func(context.Context) remote.LibraryReport) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		features := remote.Features(s.config())
-		out := struct {
-			Off               bool                      `json:"off,omitempty"`
-			Entries           []catalogEntry            `json:"entries"`
-			Hosts             []remote.HostAvailability `json:"hosts"`
-			Error             string                    `json:"error"`
-			ReadError         string                    `json:"readError,omitempty"`
-			AvailabilityError string                    `json:"availabilityError,omitempty"`
-		}{Entries: []catalogEntry{}, Hosts: []remote.HostAvailability{}}
-		if !features.Catalog {
-			out.Off = true
-			writeJSON(w, out)
-			return
-		}
-		entries, err := s.catalogStore().List()
-		switch {
-		case err == nil || errors.Is(err, os.ErrNotExist):
-			// The store is empty or fully readable.
-		case entries == nil:
-			// The store directory itself could not be read.
-			out.Error = err.Error()
-			writeJSON(w, out)
-			return
-		default:
-			// One or more entries failed to decode. Serve the good ones and
-			// report the rest, so one corrupt file does not hide the catalog.
-			out.ReadError = err.Error()
-		}
-		var report remote.LibraryReport
-		if features.Datasets {
-			report = library(context.WithoutCancel(r.Context()))
-		}
-		if report.Hosts != nil {
-			out.Hosts = report.Hosts
-		}
-		if report.Error != "" {
-			out.AvailabilityError = report.Error
-		}
-		out.Entries = rows(entries, report.Hosts)
-		writeJSON(w, out)
-	}
-}
-
-// providers lists the catalog provider names.
-func (s Server) providers(w http.ResponseWriter, r *http.Request) {
-	if !remote.Features(s.config()).Catalog {
-		writeJSON(w, []string{})
-		return
-	}
-	writeJSON(w, catalog.Providers())
-}
-
-// addCatalog describes a reference through its provider and stores the entry.
-func (s Server) addCatalog(w http.ResponseWriter, r *http.Request) {
-	if !remote.Features(s.config()).Catalog {
-		http.NotFound(w, r)
-		return
-	}
-	if !requireJSON(w, r) {
-		return
-	}
-	var req catalog.Request
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	entry, err := catalog.Describe(r.Context(), req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	entry.Added = s.now()
-	switch err := s.catalogStore().Add(entry); {
-	case errors.Is(err, catalog.ErrTaken):
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, entry)
-}
-
-// configPanel describes the hosts, providers and whether a HuggingFace token
-// is set, so the Configure view can show them.
-func (s Server) configPanel(w http.ResponseWriter, r *http.Request) {
-	out := struct {
-		Off         bool     `json:"off,omitempty"`
-		Hosts       []string `json:"hosts"`
-		Providers   []string `json:"providers"`
-		TokenSet    bool     `json:"tokenSet"`
-		TokenSource string   `json:"tokenSource"`
-	}{Hosts: []string{}, Providers: []string{}}
-	if !remote.Features(s.config()).Catalog {
-		out.Off = true
-		writeJSON(w, out)
-		return
-	}
-	if s.GlobalConfig != "" {
-		if got, err := remote.Hosts(filepath.Join(filepath.Dir(s.GlobalConfig), "remote.json")); err == nil {
-			out.Hosts = got
-		}
-	}
-	token, _ := catalog.Token("huggingface")
-	out.TokenSet = token != ""
-	switch {
-	case os.Getenv("RLOCK_HF_TOKEN") != "" || os.Getenv("HF_TOKEN") != "":
-		out.TokenSource = "env"
-	case token != "":
-		out.TokenSource = "file"
-	}
-	out.Providers = catalog.Providers()
-	writeJSON(w, out)
-}
-
-// setToken stores a provider token, and never echoes it back.
-func (s Server) setToken(w http.ResponseWriter, r *http.Request) {
-	if !remote.Features(s.config()).Catalog {
-		http.NotFound(w, r)
-		return
-	}
-	if !requireJSON(w, r) {
-		return
-	}
-	var req struct {
-		Provider string `json:"provider"`
-		Token    string `json:"token"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	if req.Provider == "" {
-		http.Error(w, "a provider is needed", http.StatusBadRequest)
-		return
-	}
-	if err := catalog.SetToken(req.Provider, req.Token); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // features reports which optional parts of rlock are switched on.

@@ -75,13 +75,14 @@ See [several runs at once](parallel.md). `share_worktrees`, `fair` and `hold_mem
 
 ### Only in config.json
 
+- **`extensions`** (names with true, false or settings): switches [extensions](extensions.md) on. All are off by default, and a project's `.rlock.json` cannot name one. An extension with settings of its own takes them here, beside `"on"`. `rlock extensions` lists what there is. Example: `{"catalog": true, "hello": {"on": true, "greeting": "Good morning"}}`
 - **`features`** (names with true or false): switches [optional parts](optional-parts.md) on. All are off by default. On a machine with a `worker.json`, all but `downloads` and `catalog` are on by default (`datasets` once it has a folder). Example: `{"detach": true}`
   - **`features.detach`**: `rlock run -detach`, which sends a job and returns at once.
   - **`features.containers`**: `rlock run -image`, which runs a command in a Podman or Docker container.
   - **`features.gpu`**: `rlock run -gpu`, with a queue of its own for NVIDIA cards.
   - **`features.downloads`**: `rlock download`, which lets downloads take turns.
   - **`features.datasets`**: `rlock datasets`, one library of public data for all projects.
-  - **`features.catalog`**: `rlock catalog`, which lets agents ask for models and datasets. It needs `features.datasets` and a library on the machine that keeps the files.
+  - **`features.catalog`**: the older way to write `"extensions": {"catalog": true}`, which still works. `extensions` wins when both are there.
 - **`downloads_dir`** (folder, default none): where downloads without `-to` go, in a folder named after the project. The folder has to exist. Example: `"~/Downloads/rlock"`
 - **`datasets_dir`** (folder, default none): the dataset library of this machine. The folder has to exist. Example: `"/mnt/data/datasets"`
 - **`catalog_parallel`** (number, default `2`, at most 8): how many requests of the [catalog](catalog.md) download at once on this machine. Example: `1`

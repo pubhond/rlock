@@ -85,10 +85,12 @@ type Config struct {
 	MustFinishExtra string `json:"must_finish_extra,omitempty"`
 	Disabled        bool   `json:"disabled,omitempty"`
 	// What follows describes this machine, so only the global config sets it.
-	Features       Features `json:"features,omitzero"`
-	DashboardHosts []string `json:"dashboard_hosts,omitempty"`
-	DownloadsDir   string   `json:"downloads_dir,omitempty"` // for downloads without -to
-	DatasetsDir    string   `json:"datasets_dir,omitempty"`  // the dataset library
+	Features Features `json:"features,omitzero"`
+	// Extensions switches extensions on by name: true, false, or their settings with "on".
+	Extensions     map[string]json.RawMessage `json:"extensions,omitempty"`
+	DashboardHosts []string                   `json:"dashboard_hosts,omitempty"`
+	DownloadsDir   string                     `json:"downloads_dir,omitempty"` // for downloads without -to
+	DatasetsDir    string                     `json:"datasets_dir,omitempty"`  // the dataset library
 	// How the catalog queue of this machine works.
 	CatalogParallel    int      `json:"catalog_parallel,omitempty"`     // downloads at once, 2 when not set
 	CatalogBudget      string   `json:"catalog_budget,omitempty"`       // size the library may reach, such as 100g
@@ -179,6 +181,7 @@ func Load(globalPath, cwd string) (Config, error) {
 		}
 		if p == globalPath {
 			cfg.Features, cfg.DashboardHosts = layer.Features, layer.DashboardHosts
+			cfg.Extensions = layer.Extensions
 			cfg.DownloadsDir, cfg.DatasetsDir = layer.DownloadsDir, layer.DatasetsDir
 			cfg.Targets, cfg.Draw = layer.Targets, layer.Draw
 			cfg.CatalogParallel, cfg.CatalogBudget = layer.CatalogParallel, layer.CatalogBudget

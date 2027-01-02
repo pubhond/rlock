@@ -1,4 +1,4 @@
-package main
+package catalog
 
 import (
 	"archive/zip"
@@ -12,20 +12,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/download"
 	"github.com/pubhond/rlock/remote"
 )
 
 type served struct{ url string }
 
-func (served) Name() string                                              { return "queue-test" }
-func (p served) Resolve(context.Context, string) ([]catalog.File, error) { return nil, nil }
-func (p served) Describe(_ context.Context, ref string) (*catalog.Entry, error) {
+func (served) Name() string                                      { return "queue-test" }
+func (p served) Resolve(context.Context, string) ([]File, error) { return nil, nil }
+func (p served) Describe(_ context.Context, ref string) (*Entry, error) {
 	size := int64(len(queueZip()))
-	return &catalog.Entry{
-		Name: strings.ToUpper(ref), Kind: catalog.KindDataset, Source: ref, Licence: "mit",
-		Files: []catalog.File{{Path: "images.zip", URL: p.url + "/images.zip", Size: size}},
+	return &Entry{
+		Name: strings.ToUpper(ref), Kind: KindDataset, Source: ref, Licence: "mit",
+		Files: []File{{Path: "images.zip", URL: p.url + "/images.zip", Size: size}},
 	}, nil
 }
 
@@ -56,7 +55,7 @@ func queueEnv(t *testing.T, extra string) queueHere {
 		http.ServeContent(w, r, "images.zip", time.Time{}, bytes.NewReader(queueZip()))
 	}))
 	t.Cleanup(srv.Close)
-	catalog.Register(served{url: srv.URL})
+	Register(served{url: srv.URL})
 	old := startWorker
 	startWorker = func() error { return nil }
 	t.Cleanup(func() { startWorker = old })
@@ -264,7 +263,7 @@ func TestRmFilesAfterTheQueueUnpacked(t *testing.T) {
 	q := queueEnv(t, "")
 	order(t, q, queueOrder{Action: "request", Ref: "set-a", Provider: "queue-test", Unpack: true})
 	drain(t, q)
-	entry, err := catalog.Describe(context.Background(), catalog.Request{Ref: "set-a", Provider: "queue-test"})
+	entry, err := Describe(context.Background(), Request{Ref: "set-a", Provider: "queue-test"})
 	if err != nil {
 		t.Fatal(err)
 	}

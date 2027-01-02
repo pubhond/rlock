@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pubhond/rlock/catalog"
+	"github.com/pubhond/rlock/extensions/catalog"
 	"github.com/pubhond/rlock/remote"
 )
 
@@ -33,6 +33,13 @@ func capture(t *testing.T, f func() int) (code int, stdout, stderr string) {
 	eb, _ := io.ReadAll(re)
 	return code, string(ob), string(eb)
 }
+
+// catalogCmd runs rlock catalog the way a user does.
+func catalogCmd(args []string) int { return dispatch("catalog", args) }
+
+func catalogListCmd(args []string) int { return catalogCmd(append([]string{"list"}, args...)) }
+func catalogAddCmd(args []string) int  { return catalogCmd(append([]string{"add"}, args...)) }
+func catalogSyncCmd(args []string) int { return catalogCmd(append([]string{"sync"}, args...)) }
 
 // syncEnv points rlock at a temp home with the catalog and datasets features
 // on and a datasets_dir, and returns the library folder.

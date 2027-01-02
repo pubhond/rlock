@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,9 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pubhond/rlock/catalog"
-	"github.com/pubhond/rlock/download"
 	"github.com/pubhond/rlock/download/queue"
+	"github.com/pubhond/rlock/extensions/catalog"
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/remote"
 )
@@ -144,30 +142,6 @@ func TestSyncTakesItsTurn(t *testing.T) {
 	lease.Release()
 	if code := <-done; code != 0 {
 		t.Errorf("sync = %d", code)
-	}
-}
-
-func TestInterruptedSyncIsIncomplete(t *testing.T) {
-	lib := syncEnv(t)
-	stuck := make(chan struct{})
-	started := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-stuck
-	}))
-	defer srv.Close()
-	defer close(stuck)
-	ctx, stop := context.WithCancel(context.Background())
-	go func() { <-started; stop() }()
-	o := catalogSyncOrder{Entry: catalog.Entry{Name: "set", Description: "a", Licence: "mit"}, Order: queue.Order{Parallel: 1, Items: []download.Item{{URL: srv.URL + "/f", Name: "f"}}}}
-	if err := syncInto(ctx, remote.Library{Dir: lib}, o, func(queue.Event) {}); err == nil {
-		t.Error("want an error")
-	}
-	// Read the file itself: a library reader hides a stale state.
-	var d remote.Dataset
-	data, _ := os.ReadFile(filepath.Join(lib, "set", "dataset.json"))
-	if json.Unmarshal(data, &d); d.State != remote.DatasetIncomplete {
-		t.Errorf("state = %q", d.State)
 	}
 }
 

@@ -540,3 +540,18 @@ esac
 	now = now.Add(21 * time.Second)
 	expect(t.Context(), "the worker was removed", "null")
 }
+
+// The page of the core knows no extension: what one shows comes from its own script.
+func TestThePageNamesNoExtension(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	server(t).ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:7373/", nil))
+	if page := strings.ToLower(rec.Body.String()); strings.Contains(page, "catalog") {
+		t.Error("the page mentions the catalog, which is an extension")
+	}
+	rec = httptest.NewRecorder()
+	server(t).ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:7373/api/ext/catalog/entries", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("a request of an extension that is not there = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}

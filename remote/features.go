@@ -47,7 +47,7 @@ func features(home string, cfg match.Config) Enabled {
 		Containers: on(f.Containers, jobs),
 		GPU:        on(f.GPU, jobs),
 		Detach:     on(f.Detach, jobs),
-		Catalog:    on(f.Catalog, false),
+		Catalog:    cfg.ExtensionOn("catalog"),
 	}
 }
 

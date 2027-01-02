@@ -26,6 +26,7 @@ import (
 
 	"github.com/pubhond/rlock/dashboard"
 	"github.com/pubhond/rlock/ec2"
+	"github.com/pubhond/rlock/ext"
 	"github.com/pubhond/rlock/fastlane"
 	"github.com/pubhond/rlock/history"
 	"github.com/pubhond/rlock/hook"
@@ -127,11 +128,16 @@ func dispatch(name string, args []string) int {
 		return downloadCmd(args)
 	case "datasets":
 		return datasetsCmd(args)
-	case "catalog":
-		return catalogCmd(args)
 	case "mcp":
 		return mcpCmd(args)
+	case "extensions":
+		return extensionsCmd(args)
 	}
+	set := loadExtensions(ext.Host{})
+	if l, ok := set.Command(name); ok {
+		return extensionCmd(l, append([]string{name}, args...))
+	}
+	warnExtensions(set)
 	fmt.Fprintf(os.Stderr, "[rlock] unknown command %q\n\n%s", name, usageText())
 	return exitUsage
 }
@@ -1597,7 +1603,7 @@ func dashboardCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "rlock dashboard: %v\nIf the background service is running, open %s instead (rlock service status).\n", err, dashboard.URL(*addr))
 		return 1
 	}
-	srv := dashboard.Server{Store: historyStore(), LockRoot: lock.DefaultRoot(), GlobalConfig: match.GlobalPath(), Approve: approveRequest}
+	srv := dashboard.Server{Store: historyStore(), LockRoot: lock.DefaultRoot(), GlobalConfig: match.GlobalPath(), Extensions: loadExtensions}
 	fmt.Fprintf(os.Stderr, "rlock dashboard on %s\n", dashboard.URL(ln.Addr().String()))
 	if err := http.Serve(ln, srv.Handler()); err != nil {
 		fmt.Fprintln(os.Stderr, "rlock dashboard:", err)

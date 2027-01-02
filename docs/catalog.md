@@ -2,7 +2,13 @@
 
 The catalog is a list of models and datasets and how far each is on every host. An agent asks for one, the host that should have it downloads it, and the dashboard shows the progress.
 
-Switch it on with `"features": {"catalog": true, "datasets": true}` and a `datasets_dir` (see [downloads](downloads.md)) on each host that keeps files, and on the machine that runs the dashboard.
+The catalog is an [extension](extensions.md) that comes with rlock. Switch it on in the global `config.json` of each host that keeps files, and of the machine that runs the dashboard, together with a `datasets_dir` (see [downloads](downloads.md)):
+
+```json
+{"extensions": {"catalog": true}, "features": {"datasets": true}, "datasets_dir": "/mnt/data/datasets"}
+```
+
+`"features": {"catalog": true}` is the older way to write it and still works.
 
 ## Ask
 
@@ -33,7 +39,7 @@ rlock catalog rm [-files] gpt2
 - **`add`** takes a HuggingFace `org/name`, `org/name:revision` or repo URL, or the address of one file. A model and a dataset may share a name: `-kind dataset` or the dataset's URL picks the dataset. An entry never replaces one from another source: use `-name`, or `rm` the other first.
 - An address with a `?` part is refused, because that part may hold a key and the catalog does not keep it. `rlock download -dataset` takes such an address.
 - **`sync`** waits for its turn with every other download and keeps to `download_rate`. It checks the size and, where the source gives one, the SHA-256. When a checksum changed at the source since `add`, it stops until you `add` the entry again.
-- **`sync -pc`** downloads on the PC and reconnects like `rlock download -pc`. The PC needs `"features": {"catalog": true}` in its own `config.json`, and a dataset library.
+- **`sync -pc`** downloads on the PC and reconnects like `rlock download -pc`. The PC needs `"extensions": {"catalog": true}` in its own `config.json`, and a dataset library.
 - **`rm -files`** also deletes the files that a sync or request brought into the library of this machine, with what was unpacked from them. Anything else in the folder stays, and a dataset that the catalog did not make is refused.
 
 A folder in the library that came from somewhere else is never filled or replaced by the catalog.

@@ -1,0 +1,212 @@
+package ext
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/pubhond/rlock/lock"
+)
+
+const (
+	// answerLimit is the most that a tool or a request of the dashboard may print.
+	answerLimit = 1 << 20
+	errorLimit  = 2 << 10
+	stopGrace   = 5 * time.Second
+)
+
+// process is a third-party extension: a program that is started for each call
+// and ends with it, so that one that crashes or hangs is one failed call.
+type process struct{ l *Loaded }
+
+// StateDir is the folder that an extension keeps its own files in.
+func StateDir(name string) string {
+	return filepath.Join(lock.DefaultRoot(), "extensions", name)
+}
+
+func (p process) command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
+	state := StateDir(p.l.Name)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return nil, err
+	}
+	settings, err := json.Marshal(p.l.Settings)
+	if err != nil {
+		return nil, err
+	}
+	if p.l.Settings == nil {
+		settings = []byte("{}")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(p.l.Dir, filepath.FromSlash(p.l.Run)), args...)
+	cmd.Dir = dir
+	if dir == "" {
+		cmd.Dir = state
+	}
+	cmd.Env = append(os.Environ(),
+		"RLOCK_EXT_API="+strconv.Itoa(API),
+		"RLOCK_EXT_NAME="+p.l.Name,
+		"RLOCK_EXT_DIR="+p.l.Dir,
+		"RLOCK_EXT_STATE="+state,
+		"RLOCK_EXT_SETTINGS="+string(settings),
+		"RLOCK_BIN="+self,
+	)
+	return cmd, nil
+}
+
+// apart puts the program in a process group of its own, so that everything it
+// started ends with it.
+func apart(cmd *exec.Cmd, sig syscall.Signal) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, sig) }
+	cmd.WaitDelay = stopGrace
+}
+
+// Command gives the program the terminal. It stays in the group of rlock, so
+// that Ctrl-C reaches it.
+func (p process) Command(ctx context.Context, args []string) int {
+	cwd, _ := os.Getwd()
+	cmd, err := p.command(context.WithoutCancel(ctx), cwd, append([]string{"command"}, args...)...)
+	if err == nil {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err = cmd.Run()
+	}
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exit):
+		if code := exit.ExitCode(); code >= 0 {
+			return code
+		}
+		return 130
+	}
+	fmt.Fprintf(os.Stderr, "[rlock] the extension %s could not be started: %v\n", p.l.Name, err)
+	return 127
+}
+
+// ask starts the program for one call, gives it in on standard input and
+// returns what it printed. It fails when that is too much.
+func (p process) ask(ctx context.Context, in []byte, args ...string) ([]byte, error) {
+	cmd, err := p.command(ctx, "", args...)
+	if err != nil {
+		return nil, err
+	}
+	apart(cmd, syscall.SIGKILL)
+	var out, said capped
+	out.limit, said.limit = answerLimit, errorLimit
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in), &out, &said
+	err = cmd.Run()
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("the extension %s did not answer in time", p.l.Name)
+	case out.over:
+		return nil, fmt.Errorf("the extension %s printed more than %d bytes", p.l.Name, answerLimit)
+	case err != nil:
+		return nil, fmt.Errorf("the extension %s failed: %s", p.l.Name, cmpOr(strings.TrimSpace(said.String()), err.Error()))
+	}
+	return out.Bytes(), nil
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// capped keeps the first bytes and stops the program that writes more.
+type capped struct {
+	bytes.Buffer
+	limit int
+	over  bool
+}
+
+func (c *capped) Write(b []byte) (int, error) {
+	if c.Len()+len(b) > c.limit {
+		c.over = true
+		return 0, io.ErrShortWrite
+	}
+	return c.Buffer.Write(b)
+}
+
+func (p process) Tool(ctx context.Context, name string, arguments json.RawMessage) (any, error) {
+	if len(bytes.TrimSpace(arguments)) == 0 {
+		arguments = json.RawMessage("{}")
+	}
+	out, err := p.ask(ctx, arguments, "tool", name)
+	if err != nil {
+		return nil, err
+	}
+	if !json.Valid(out) {
+		return nil, fmt.Errorf("the extension %s did not print JSON", p.l.Name)
+	}
+	return json.RawMessage(out), nil
+}
+
+func (p process) Serve(ctx context.Context, r Request) Response {
+	body := json.RawMessage(bytes.TrimSpace(r.Body))
+	if len(body) > 0 && !json.Valid(body) {
+		return Response{Status: http.StatusBadRequest, Error: "the body has to be JSON"}
+	}
+	in, err := json.Marshal(struct {
+		Request
+		Body json.RawMessage `json:"body,omitempty"`
+	}{r, body})
+	if err != nil {
+		return Response{Status: http.StatusBadRequest, Error: err.Error()}
+	}
+	out, err := p.ask(ctx, in, "http")
+	if err != nil {
+		return Response{Status: http.StatusBadGateway, Error: err.Error()}
+	}
+	var answer Response
+	if err := json.Unmarshal(out, &answer); err != nil {
+		return Response{Status: http.StatusBadGateway, Error: fmt.Sprintf("the extension %s did not print an answer: %v", p.l.Name, err)}
+	}
+	if answer.Status == 0 {
+		answer.Status = http.StatusOK
+	}
+	if answer.Status < 400 && len(answer.Body) == 0 {
+		answer.Body = json.RawMessage("null")
+	}
+	return answer
+}
+
+// Background runs the program until ctx ends. It is asked to stop, and stopped
+// when it does not.
+func (p process) Background(ctx context.Context) error {
+	args := []string{"background"}
+	if b := p.l.Manifest.Background; b != nil {
+		args = append(args, b.Args...)
+	}
+	cmd, err := p.command(ctx, "", args...)
+	if err != nil {
+		return err
+	}
+	apart(cmd, syscall.SIGTERM)
+	var said capped
+	said.limit = errorLimit
+	cmd.Stderr = &said
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s", cmpOr(strings.TrimSpace(said.String()), err.Error()))
+	}
+	return errors.New("it ended by itself")
+}

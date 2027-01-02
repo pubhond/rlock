@@ -1,0 +1,120 @@
+package dashboard
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/pubhond/rlock/ext"
+)
+
+const (
+	extensionLimit = 10 * time.Second
+	extensionBody  = 1 << 20
+)
+
+// shownExtension is what the page needs to know of an extension with a dashboard part.
+type shownExtension struct {
+	Name    string      `json:"name"`
+	Bundled bool        `json:"bundled"`
+	Views   []ext.View  `json:"views"`
+	Panels  []ext.Panel `json:"panels"`
+}
+
+// extensions are the ones that are on now. The config is read again each time,
+// so that a switch applies without a restart.
+func (s Server) extensions(host ext.Host) *ext.Set {
+	if s.Extensions == nil {
+		return &ext.Set{}
+	}
+	return s.Extensions(host)
+}
+
+// listExtensions tells the page which views and panels to add.
+func (s Server) listExtensions(host ext.Host) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		shown := []shownExtension{}
+		for _, l := range s.extensions(host).Enabled() {
+			if d := l.Dashboard; d != nil {
+				shown = append(shown, shownExtension{Name: l.Name, Bundled: l.Bundled(), Views: append([]ext.View{}, d.Views...), Panels: append([]ext.Panel{}, d.Panels...)})
+			}
+		}
+		writeJSON(w, shown)
+	}
+}
+
+// extensionScript is the script of a bundled extension, which runs in the page
+// like the page's own. That of a third-party one only ever goes into its frame.
+func (s Server) extensionScript(host ext.Host) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		l, ok := s.extensions(host).Find(r.PathValue("name"))
+		if !ok || !l.Bundled() || l.Dashboard == nil {
+			http.NotFound(w, r)
+			return
+		}
+		script, err := l.File(l.Dashboard.Script)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(script)
+	}
+}
+
+// extensionRequest passes a request of /api/ext/<name>/ to that extension and
+// to no other. One that hangs or fails is one failed request.
+func (s Server) extensionRequest(host ext.Host) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		l, ok := s.extensions(host).Find(r.PathValue("name"))
+		if !ok || l.Dashboard == nil {
+			http.NotFound(w, r)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, extensionBody))
+		if err != nil {
+			http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		ctx, stop := context.WithTimeout(r.Context(), extensionLimit)
+		defer stop()
+		answer := serveExtension(ctx, l, ext.Request{Method: r.Method, Path: r.PathValue("path"), Query: r.URL.Query(), ContentType: r.Header.Get("Content-Type"), Body: body})
+		switch {
+		case ctx.Err() != nil && r.Context().Err() == nil:
+			http.Error(w, fmt.Sprintf("the extension %s did not answer in %s", l.Name, extensionLimit), http.StatusGatewayTimeout)
+		case answer.Status < 200 || answer.Status > 599:
+			http.Error(w, fmt.Sprintf("the extension %s gave no valid answer", l.Name), http.StatusBadGateway)
+		case answer.Status >= 400:
+			http.Error(w, answer.Error, answer.Status)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(answer.Status)
+			w.Write(answer.Body)
+		}
+	}
+}
+
+// serveExtension does not wait longer than ctx for an answer, and turns a panic into one.
+func serveExtension(ctx context.Context, l *ext.Loaded, r ext.Request) ext.Response {
+	done := make(chan ext.Response, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				slog.Error("extension failed", "name", l.Name, "panic", p)
+				done <- ext.Response{Status: http.StatusInternalServerError, Error: fmt.Sprintf("the extension %s failed", l.Name)}
+			}
+		}()
+		done <- l.Ext().Serve(ctx, r)
+	}()
+	select {
+	case answer := <-done:
+		return answer
+	case <-ctx.Done():
+		return ext.Response{Status: http.StatusGatewayTimeout}
+	}
+}

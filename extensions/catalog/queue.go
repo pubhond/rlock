@@ -1,4 +1,4 @@
-package main
+package catalog
 
 import (
 	"context"
@@ -20,7 +20,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/download"
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/match"
@@ -93,7 +92,7 @@ func openQueue() (queueHere, error) {
 		return queueHere{}, err
 	}
 	if !remote.Features(cfg).Catalog {
-		return queueHere{}, offError("the catalog is", "catalog")
+		return queueHere{}, offError()
 	}
 	return queueHere{home: home, cfg: cfg, lib: lib, queue: remote.RequestsIn(home)}, nil
 }
@@ -179,18 +178,18 @@ func (q queueHere) request(ctx context.Context, order queueOrder) (remote.Reques
 	if order.Ref == "" {
 		return q.unpackPresent(order)
 	}
-	req := catalog.Request{Ref: order.Ref, Provider: order.Provider, Kind: catalog.Kind(order.Kind), Name: order.Name, About: order.About, Licence: order.Licence, SHA256: order.SHA256}
+	req := Request{Ref: order.Ref, Provider: order.Provider, Kind: Kind(order.Kind), Name: order.Name, About: order.About, Licence: order.Licence, SHA256: order.SHA256}
 	req.Known = func(name string) (string, string) {
 		d, _ := q.lib.Dataset(name)
 		return d.About, d.Licence
 	}
-	entry, err := catalog.Describe(ctx, req)
+	entry, err := Describe(ctx, req)
 	if err != nil {
 		return none, err
 	}
 	files := entry.Files
 	if len(files) == 0 {
-		if files, err = catalog.Resolve(ctx, entry); err != nil {
+		if files, err = Resolve(ctx, entry); err != nil {
 			return none, err
 		}
 	}
@@ -208,7 +207,7 @@ func (q queueHere) request(ctx context.Context, order queueOrder) (remote.Reques
 		want.Total += f.Size
 		known = known && f.Size > 0
 	}
-	if _, err := catalog.Items(files); err != nil {
+	if _, err := Items(files); err != nil {
 		return none, err
 	}
 	if !known {
@@ -543,8 +542,8 @@ func (w worker) handle(ctx context.Context, name string) {
 	}
 }
 
-func requested(r remote.Request) catalog.Entry {
-	return catalog.Entry{Name: r.Name, Kind: catalog.Kind(r.Kind), Provider: r.Provider, Source: r.Source, Description: r.About, Licence: r.Licence}
+func requested(r remote.Request) Entry {
+	return Entry{Name: r.Name, Kind: Kind(r.Kind), Provider: r.Provider, Source: r.Source, Description: r.About, Licence: r.Licence}
 }
 
 // begin opens the dataset that a request fills and returns its folder, or none
@@ -566,7 +565,7 @@ func (w worker) begin(r remote.Request) (string, error) {
 func (w worker) fetch(ctx context.Context, r remote.Request, dir string) (fresh []string, err error) {
 	w.copyFromPeer(ctx, requested(r), dir)
 	unpacked := remote.Unpacked(dir)
-	var files []catalog.File
+	var files []File
 	for _, f := range r.Files {
 		// An archive that was unpacked and removed is not needed again.
 		gone := slices.ContainsFunc(unpacked, func(a remote.Archive) bool {
@@ -574,7 +573,7 @@ func (w worker) fetch(ctx context.Context, r remote.Request, dir string) (fresh 
 			return err == nil && a.Name == f.Path && (f.SHA256 == "" || a.SHA256 == "" || strings.EqualFold(a.SHA256, f.SHA256))
 		})
 		if !gone {
-			files = append(files, catalog.File{Path: f.Path, URL: f.URL, SHA256: f.SHA256, Size: f.Size})
+			files = append(files, File{Path: f.Path, URL: f.URL, SHA256: f.SHA256, Size: f.Size})
 		}
 	}
 	if len(files) == 0 {
@@ -582,12 +581,12 @@ func (w worker) fetch(ctx context.Context, r remote.Request, dir string) (fresh 
 	}
 	fetcher := download.New(dir, 0, 4)
 	fetcher.Shared = w.limit
-	items, err := catalog.Items(files)
+	items, err := Items(files)
 	if err != nil {
 		return nil, err
 	}
 	var failed []string
-	err = catalog.Fetch(ctx, fetcher, items, func(res download.Result) {
+	err = Fetch(ctx, fetcher, items, func(res download.Result) {
 		switch {
 		case res.Error != "":
 			failed = append(failed, res.Name+": "+res.Error)
@@ -607,7 +606,7 @@ func (w worker) fetch(ctx context.Context, r remote.Request, dir string) (fresh 
 // copyFromPeer takes a dataset from a machine nearby that has it from the same
 // source, before the internet line is used. Whatever does not arrive or does not match is
 // downloaded as usual, so a failure here is only noted.
-func (w worker) copyFromPeer(ctx context.Context, entry catalog.Entry, dir string) {
+func (w worker) copyFromPeer(ctx context.Context, entry Entry, dir string) {
 	name := entry.Name
 	for _, peer := range w.cfg.CatalogCopyFrom {
 		if !validPeer.MatchString(peer) {
@@ -649,7 +648,7 @@ func (w worker) unpack(ctx context.Context, dataset string, fresh []string) erro
 				return filepath.SkipDir
 			}
 		}
-		if _, ok := catalog.ArchiveFolder(e.Name()); ok && e.Type().IsRegular() {
+		if _, ok := ArchiveFolder(e.Name()); ok && e.Type().IsRegular() {
 			rel, err := filepath.Rel(dir, p)
 			archives = append(archives, filepath.ToSlash(rel))
 			return err
@@ -664,7 +663,7 @@ func (w worker) unpack(ctx context.Context, dataset string, fresh []string) erro
 		return err
 	}
 	for _, name := range archives {
-		into, _ := catalog.ArchiveFolder(name)
+		into, _ := ArchiveFolder(name)
 		done := slices.ContainsFunc(remote.Unpacked(dir), func(a remote.Archive) bool {
 			_, err := os.Stat(filepath.Join(dir, a.Into))
 			return err == nil && a.Name == name
@@ -699,7 +698,7 @@ func (w worker) unpack(ctx context.Context, dataset string, fresh []string) erro
 				sum = rec.SHA256
 			}
 		}
-		if _, err := catalog.Unpack(ctx, dir, name, room); err != nil {
+		if _, err := Unpack(ctx, dir, name, room); err != nil {
 			return err
 		}
 		if err := remote.NoteUnpacked(dir, remote.Archive{Name: name, SHA256: sum, Size: info.Size(), Into: into}); err != nil {
@@ -806,26 +805,13 @@ func catalogOrderCmd(action string, args []string) int {
 	if !ok {
 		return code
 	}
-	if word != "" {
-		order.Name = firstOf(order.Name, word)
-		if action == "request" {
-			orderFor(&order, word)
-		}
-	}
-	cwd, _ := os.Getwd()
-	cfg, _ := match.Load(match.GlobalPath(), cwd)
-	id := identify(cwd, cfg)
-	order.By = strings.TrimSpace(id.Project + " " + id.Worktree)
 	ctx, stop := interruptible()
 	defer stop()
-	answer, err := sendOrder(ctx, *host, order)
+	answer, err := submit(ctx, *host, order, word)
 	if err != nil {
 		return catalogFail(err)
 	}
 	if *asJSON {
-		if answer.Requests == nil {
-			answer.Requests = []remote.Request{}
-		}
 		json.NewEncoder(os.Stdout).Encode(answer)
 		return 0
 	}
@@ -846,6 +832,26 @@ func catalogOrderCmd(action string, args []string) int {
 	return 0
 }
 
+// submit completes an order with the word that was asked for and with who
+// asks, and does it here or on the host.
+func submit(ctx context.Context, host string, order queueOrder, word string) (queueAnswer, error) {
+	if word != "" {
+		order.Name = firstOf(order.Name, word)
+		if order.Action == "request" {
+			orderFor(&order, word)
+		}
+	}
+	cwd, _ := os.Getwd()
+	cfg, _ := match.Load(match.GlobalPath(), cwd)
+	id := identify(cwd, cfg)
+	order.By = strings.TrimSpace(id.Project + " " + id.Worktree)
+	answer, err := sendOrder(ctx, host, order)
+	if answer.Requests == nil {
+		answer.Requests = []remote.Request{}
+	}
+	return answer, err
+}
+
 // orderFor tells a reference from the name of something already known. A name
 // that the catalog of this machine has stands for its source there.
 func orderFor(order *queueOrder, word string) {
@@ -856,7 +862,7 @@ func orderFor(order *queueOrder, word string) {
 		order.Ref = word
 		return
 	}
-	e, err := (catalog.Store{Dir: catalog.DefaultDir()}).Get(word)
+	e, err := (Store{Dir: DefaultDir()}).Get(word)
 	if err != nil || e.Source == "" {
 		return // the host knows it, or says what is missing
 	}

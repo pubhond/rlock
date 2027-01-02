@@ -13,6 +13,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/pubhond/rlock/ext"
 )
 
 const (
@@ -75,8 +77,8 @@ type message struct {
 // Options leaves out the tools of what is off on this machine.
 type Options struct {
 	GPU bool
-	// Catalog adds the tools that ask for models and datasets.
-	Catalog bool
+	// Extensions are the extensions that are on. Their tools are added.
+	Extensions []*ext.Loaded
 }
 
 func (o Options) tools() []tool {
@@ -84,10 +86,7 @@ func (o Options) tools() []tool {
 	if !o.GPU {
 		all = slices.DeleteFunc(all, func(t tool) bool { return t.Name == "gpu_status" })
 	}
-	if o.Catalog {
-		all = append(all, catalogTools...)
-	}
-	return all
+	return append(all, extensionTools(o.Extensions)...)
 }
 
 // Serve answers MCP requests, one JSON message per line, until in ends or ctx is

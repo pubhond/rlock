@@ -85,7 +85,7 @@ Four calls. An extension answers those that its manifest asks for.
 | Call | Gets | Gives back | Limit |
 |---|---|---|---|
 | `command <name> [args]` | the terminal | an exit code | none: you can stop it |
-| `tool <name>` | the arguments as JSON | a JSON value, or an error | 2 minutes, 1 MB |
+| `tool <name>` | the arguments as JSON | a JSON value, or an error | 5 minutes, 1 MB |
 | `http` | one request as JSON: method, path, query, body | status and a JSON body | 10 seconds, 1 MB each way |
 | `background` | nothing | runs until it is told to stop | started again after a crash, with longer waits, at most 5 times an hour |
 

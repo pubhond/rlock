@@ -1,15 +1,11 @@
-package dashboard
+package catalog
 
 import (
 	"cmp"
-	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
-	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/remote"
 )
 
@@ -33,7 +29,7 @@ var busy = []string{remote.RequestDownloading, remote.RequestUnpacking, remote.R
 // rows joins the entries of the catalog with what the hosts have and were asked
 // for, so that something asked for on one host shows up although the catalog of
 // this machine never heard of it.
-func rows(entries []catalog.Entry, hosts []remote.HostAvailability) []catalogEntry {
+func rows(entries []Entry, hosts []remote.HostAvailability) []catalogEntry {
 	all := []*catalogEntry{}
 	byName := map[string]*catalogEntry{}
 	for _, e := range entries {
@@ -42,7 +38,7 @@ func rows(entries []catalog.Entry, hosts []remote.HostAvailability) []catalogEnt
 		byName[strings.ToLower(e.Name)] = row
 	}
 	// An entry that says its source is only on a host that has it from there.
-	listed := map[string]catalog.Entry{}
+	listed := map[string]Entry{}
 	for _, e := range entries {
 		listed[strings.ToLower(e.Name)] = e
 	}
@@ -54,7 +50,7 @@ func rows(entries []catalog.Entry, hosts []remote.HostAvailability) []catalogEnt
 		if r := byName[strings.ToLower(name)]; r != nil {
 			return r
 		}
-		r := &catalogEntry{Entry: catalog.Entry{Name: name}}
+		r := &catalogEntry{Entry: Entry{Name: name}}
 		all, byName[strings.ToLower(name)] = append(all, r), r
 		return r
 	}
@@ -103,7 +99,7 @@ func rows(entries []catalog.Entry, hosts []remote.HostAvailability) []catalogEnt
 				here[q.Name] = p
 			}
 			r := row(q.Name)
-			fill(r, catalog.Kind(q.Kind), q.About, q.Licence, q.Provider, q.Total)
+			fill(r, Kind(q.Kind), q.About, q.Licence, q.Provider, q.Total)
 			// Until it is all there, what has arrived is not the size.
 			if q.Active() {
 				r.Size = max(r.Size, q.Total)
@@ -133,7 +129,7 @@ func rows(entries []catalog.Entry, hosts []remote.HostAvailability) []catalogEnt
 }
 
 // fill completes what the catalog does not say about an entry.
-func fill(r *catalogEntry, kind catalog.Kind, about, licence, provider string, size int64) {
+func fill(r *catalogEntry, kind Kind, about, licence, provider string, size int64) {
 	r.Kind, r.Description = cmp.Or(r.Kind, kind), cmp.Or(r.Description, about)
 	r.Licence, r.Provider = cmp.Or(r.Licence, licence), cmp.Or(r.Provider, provider)
 	r.Size = cmp.Or(r.Size, size)
@@ -176,41 +172,4 @@ func summarise(places []place) (state, text string) {
 		return state, text
 	}
 	return "", "not synced"
-}
-
-// approve passes an approval on to the queue of a host. It only works for a
-// request that waits for one.
-func (s Server) approve(library func(context.Context) remote.LibraryReport, forget func()) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !remote.Features(s.config()).Catalog || s.Approve == nil {
-			http.NotFound(w, r)
-			return
-		}
-		if !requireJSON(w, r) {
-			return
-		}
-		var req struct {
-			Name string `json:"name"`
-			Host string `json:"host"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "invalid request", http.StatusBadRequest)
-			return
-		}
-		waits := slices.ContainsFunc(library(r.Context()).Hosts, func(h remote.HostAvailability) bool {
-			return h.Host == req.Host && slices.ContainsFunc(h.Requests, func(q remote.Request) bool {
-				return q.Name == req.Name && q.State == remote.RequestApproval
-			})
-		})
-		if !waits {
-			http.Error(w, "nothing with this name waits for approval there", http.StatusConflict)
-			return
-		}
-		if err := s.Approve(r.Context(), req.Host, req.Name); err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		forget()
-		writeJSON(w, map[string]bool{"ok": true})
-	}
 }

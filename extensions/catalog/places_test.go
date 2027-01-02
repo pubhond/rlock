@@ -1,9 +1,8 @@
-package dashboard
+package catalog
 
 import (
 	"testing"
 
-	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/remote"
 )
 
@@ -20,7 +19,7 @@ func TestRows(t *testing.T) {
 		{Host: "other", Datasets: []remote.Dataset{{Name: "a", State: remote.DatasetReady}, {Name: "llama", State: remote.DatasetReady}}},
 	}
 	got := map[string]catalogEntry{}
-	for _, r := range rows([]catalog.Entry{{Name: "Llama"}, {Name: "unused"}}, hosts) {
+	for _, r := range rows([]Entry{{Name: "Llama"}, {Name: "unused"}}, hosts) {
 		got[r.Name] = r
 	}
 	for name, want := range map[string]string{

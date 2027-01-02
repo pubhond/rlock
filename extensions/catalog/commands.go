@@ -1,4 +1,4 @@
-package main
+package catalog
 
 import (
 	"cmp"
@@ -14,7 +14,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/download"
 	"github.com/pubhond/rlock/download/queue"
 	"github.com/pubhond/rlock/lock"
@@ -27,32 +26,18 @@ func catalogDir(dir string) string {
 	if dir != "" {
 		return dir
 	}
-	return catalog.DefaultDir()
+	return DefaultDir()
 }
 
-// catalogCmd dispatches the rlock catalog subcommands. The whole command is
-// behind the "catalog" feature, like the dashboard's catalog routes.
+// catalogCmd dispatches the rlock catalog subcommands. The core only calls it
+// where the catalog is on, or for a command that asks another machine.
 func catalogCmd(args []string) int {
 	if len(args) == 0 {
 		return misused("catalog", "expected a command after catalog")
 	}
-	// Help is there whether or not the catalog is switched on.
-	help := slices.ContainsFunc(args[1:], isHelpFlag)
-	cwd, _ := os.Getwd()
-	cfg, err := match.Load(match.GlobalPath(), cwd)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "[rlock] config:", err)
-	}
-	// Asking a host for something needs the catalog there, not here.
 	switch args[0] {
 	case "request", "status", "cancel", "retry", "approve":
-		if help || remote.Features(cfg).Catalog || hasRemote() {
-			return catalogOrderCmd(args[0], args[1:])
-		}
-	}
-	if !help && !remote.Features(cfg).Catalog {
-		fmt.Fprintln(os.Stderr, "[rlock]", offError("the catalog is", "catalog"))
-		return 1
+		return catalogOrderCmd(args[0], args[1:])
 	}
 	switch args[0] {
 	case "worker":
@@ -92,14 +77,14 @@ func catalogListCmd(args []string) int {
 	if code, ok := parse(fs, args, 0); !ok {
 		return code
 	}
-	entries, err := (catalog.Store{Dir: catalogDir(*dir)}).List()
+	entries, err := (Store{Dir: catalogDir(*dir)}).List()
 	// A missing folder is an empty catalog; one corrupt entry is reported but
 	// never hides the rest.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintln(os.Stderr, "[rlock] catalog:", err)
 	}
 	if entries == nil {
-		entries = []catalog.Entry{}
+		entries = []Entry{}
 	}
 	if *asJSON {
 		json.NewEncoder(os.Stdout).Encode(entries)
@@ -145,7 +130,7 @@ func catalogArg(fs *flag.FlagSet, args []string, what string) (word string, code
 func catalogAddCmd(args []string) int {
 	fs := flag.NewFlagSet("catalog add", flag.ContinueOnError)
 	dir := fs.String("dir", "", "catalog folder (default ~/.local/state/rlock/catalog)")
-	var req catalog.Request
+	var req Request
 	fs.StringVar(&req.Name, "name", "", "name of the entry, and of its folder in the library (default that of the source, in small letters)")
 	fs.StringVar((*string)(&req.Kind), "kind", "", "model or dataset, for a repo name that is both")
 	fs.StringVar(&req.Provider, "provider", "", "http or huggingface (default what the reference looks like)")
@@ -160,19 +145,19 @@ func catalogAddCmd(args []string) int {
 	req.Ref = ref
 	ctx, stop := interruptible()
 	defer stop()
-	entry, err := catalog.Describe(ctx, req)
+	entry, err := Describe(ctx, req)
 	if err != nil {
 		return catalogFail(err)
 	}
 	entry.Added = time.Now()
-	if err := (catalog.Store{Dir: catalogDir(*dir)}).Add(entry); err != nil {
+	if err := (Store{Dir: catalogDir(*dir)}).Add(entry); err != nil {
 		return catalogFail(err)
 	}
 	printEntry(entry)
 	return 0
 }
 
-func printEntry(e catalog.Entry) {
+func printEntry(e Entry) {
 	if e.Kind != "" {
 		fmt.Printf("%s (%s)\n", e.Name, e.Kind)
 	} else {
@@ -191,7 +176,7 @@ func printEntry(e catalog.Entry) {
 
 // catalogSyncOrder is what the receiving side of catalog sync reads from stdin.
 type catalogSyncOrder struct {
-	Entry catalog.Entry `json:"entry"`
+	Entry Entry `json:"entry"`
 	queue.Order
 }
 
@@ -223,7 +208,7 @@ func catalogSyncCmd(args []string) int {
 	if *parallel < 1 || *parallel > 16 {
 		return catalogFail(errors.New("-parallel needs a number from 1 to 16"))
 	}
-	entry, err := (catalog.Store{Dir: catalogDir(*dir)}).Get(name)
+	entry, err := (Store{Dir: catalogDir(*dir)}).Get(name)
 	if err != nil {
 		return catalogFail(err)
 	}
@@ -265,11 +250,11 @@ func catalogSyncCmd(args []string) int {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	files, err := catalog.Resolve(ctx, entry)
+	files, err := Resolve(ctx, entry)
 	if err != nil {
 		return catalogFail(err)
 	}
-	if order.Items, err = catalog.Items(files); err != nil {
+	if order.Items, err = Items(files); err != nil {
 		return catalogFail(err)
 	}
 	t.Me.Command = fmt.Sprintf("sync %s to %s", entry.Name, place)
@@ -296,7 +281,7 @@ func receiveSync(ctx context.Context, home string, order catalogSyncOrder, tell 
 	return syncInto(ctx, lib, order, tell)
 }
 
-func syncDataset(e catalog.Entry, by string) remote.Dataset {
+func syncDataset(e Entry, by string) remote.Dataset {
 	d := remote.Dataset{Name: e.Name, About: e.Description, Licence: e.Licence, AddedBy: by}
 	if e.Source != "" {
 		d.Sources = []string{e.Source}
@@ -319,7 +304,7 @@ func syncInto(ctx context.Context, lib remote.Library, order catalogSyncOrder, t
 	}
 	failed := order.Failed
 	f := download.New(dir, order.Rate, order.Parallel)
-	err = queue.Follow(f, func(report func(download.Result)) error { return catalog.Fetch(ctx, f, order.Items, report) }, func(ev queue.Event) {
+	err = queue.Follow(f, func(report func(download.Result)) error { return Fetch(ctx, f, order.Items, report) }, func(ev queue.Event) {
 		failed = failed || ev.Result != nil && ev.Result.Error != ""
 		tell(ev)
 	})
@@ -348,7 +333,7 @@ func catalogRmCmd(args []string) int {
 	if !ok {
 		return code
 	}
-	store := catalog.Store{Dir: catalogDir(*dir)}
+	store := Store{Dir: catalogDir(*dir)}
 	entry, err := store.Get(name)
 	if err != nil {
 		return catalogFail(err)
@@ -368,7 +353,7 @@ func catalogRmCmd(args []string) int {
 
 // removeFiles deletes what an entry brought into the library of this machine,
 // and says what happened.
-func removeFiles(entry catalog.Entry) (string, error) {
+func removeFiles(entry Entry) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err

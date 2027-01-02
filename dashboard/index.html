@@ -1611,68 +1611,6 @@
         color: var(--madder-ink);
       }
 
-      .catalog-places summary {
-        cursor: pointer;
-      }
-      .catalog-place {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.5rem;
-      }
-      .catalog-place.failed {
-        color: var(--bad, inherit);
-      }
-      .catalog-progress {
-        width: 8rem;
-        height: 0.5rem;
-        accent-color: var(--weld);
-      }
-      .tag-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.25rem;
-      }
-      .catalog-add {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.5rem;
-        margin-top: 0.625rem;
-      }
-      .catalog-add input,
-      .catalog-add select {
-        height: 2rem;
-        padding: 0 0.625rem;
-        border: 1px solid var(--edge);
-        border-radius: 4px;
-        background: var(--sheet);
-        color: var(--ink);
-        font: inherit;
-      }
-      .catalog-add input[name="name"],
-      .catalog-add input[name="about"],
-      .catalog-add input[name="licence"] {
-        width: 14rem;
-      }
-      .catalog-add input[name="ref"] {
-        flex: 1 1 20rem;
-        min-width: 12rem;
-      }
-      .catalog-add input[type="password"] {
-        width: 18rem;
-      }
-      .catalog-say {
-        margin-top: 0.5rem;
-        color: var(--muted);
-      }
-      .catalog-say.good {
-        color: var(--good);
-      }
-      .catalog-say.bad {
-        color: var(--bad);
-      }
-
       #tip {
         position: fixed;
         z-index: 9;
@@ -1805,8 +1743,6 @@
         commands: "Commands",
         machines: "Machines",
         datasets: "Datasets",
-        catalog: "Catalog",
-        configure: "Configure",
       };
       const ICONS = {
         check: "M3.5 10.5l4 4 9-9.5",
@@ -1899,13 +1835,6 @@
         restore: 0,
         told: "",
         spots: {},
-        catalogQ: "",
-        catalogError: "",
-        catalogAdded: false,
-        catalogHost: "",
-        approveError: "",
-        tokenError: "",
-        tokenSaved: false,
         folds: {},
       };
       try {
@@ -5846,294 +5775,6 @@
         );
       }
 
-      const PLACES = {
-        ready: "ready",
-        downloading: "downloading",
-        unpacking: "unpacking",
-        queued: "queued",
-        approval: "needs approval",
-        failed: "failed",
-        partial: "partial",
-        another: "something else has this name",
-      };
-      const placeWords = (p) => (PLACES[p.state] || p.state) + (p.percent >= 0 ? ` ${p.percent}%` : "");
-      const progress = (p) =>
-        p.percent >= 0 && h("progress", { class: "catalog-progress", max: "100", value: p.percent, "aria-label": `${p.percent}% downloaded` });
-
-      async function approve(name, host) {
-        ui.approveError = "";
-        try {
-          await post("catalog/approve", { name, host });
-          asks.catalog.mark = "";
-          ask("catalog");
-        } catch (err) {
-          ui.approveError = said(err) || "Could not approve it.";
-          render();
-        }
-      }
-
-      function placeLine(name, p) {
-        return h(
-          "div",
-          { class: "catalog-place " + p.state, key: p.host },
-          h("span", null, `${p.host}: ${placeWords(p)}`),
-          progress(p),
-          p.detail && p.state !== "approval" && h("span", { class: "muted" }, p.detail),
-          p.state === "approval" && button("Approve", () => approve(name, p.host)),
-        );
-      }
-
-      // One line however many hosts there are; the list behind it says which.
-      function catalogStatus(e) {
-        const places = e.places || [];
-        if (ui.catalogHost) {
-          const p = places.find((p) => p.host === ui.catalogHost);
-          return p ? placeLine(e.name, p) : h("span", { class: "muted" }, "not on this host");
-        }
-        if (!places.length) return h("span", { class: "muted" }, e.summary || "not synced");
-        const running = places.filter((p) => p.state === "downloading");
-        return h(
-          "details",
-          { class: "catalog-places" },
-          summary(e.summary),
-          places.map((p) => placeLine(e.name, p)),
-          running.length === 1 && progress(running[0]),
-        );
-      }
-
-      function catalogRow(e) {
-        return h(
-          "tr",
-          { key: e.name },
-          h("td", { class: "dataset" }, h("b", null, e.name)),
-          h("td", null, e.kind || "–"),
-          h("td", null, e.provider || "–"),
-          h("td", null, e.licence || "–"),
-          h("td", { class: "num" }, bytes(e.size)),
-          h("td", { class: "clip" }, h("p", { class: "brief" }, e.description || "")),
-          h("td", null, catalogStatus(e)),
-        );
-      }
-
-      function catalogAddForm(providers) {
-        return h(
-          "form",
-          { class: "catalog-add", onsubmit: addCatalogEntry },
-          h("select", { name: "provider", "aria-label": "Provider" }, h("option", { value: "" }, "Any provider"), providers.map((p) => h("option", { value: p, key: p }, p))),
-          h("input", { name: "ref", placeholder: "Reference or URL", required: "", autocomplete: "off", "aria-label": "Reference" }),
-          h("input", { name: "name", placeholder: "Name, if not that of the source", autocomplete: "off", "aria-label": "Name" }),
-          h("input", { name: "about", placeholder: "What it is, if the source does not say", autocomplete: "off", "aria-label": "Description" }),
-          h("input", { name: "licence", placeholder: "Licence, if the source does not say", autocomplete: "off", "aria-label": "Licence" }),
-          h("button", { type: "submit", class: "button fresh" }, "Add"),
-        );
-      }
-
-      async function addCatalogEntry(event) {
-        event.preventDefault();
-        const form = event.target;
-        ui.catalogError = "";
-        ui.catalogAdded = false;
-        try {
-          await post("catalog", Object.fromEntries(new FormData(form)));
-          form.reset();
-          ui.catalogAdded = true;
-          asks.catalog.mark = "";
-          ask("catalog");
-        } catch (err) {
-          ui.catalogError = said(err) || "Could not add the entry.";
-          render();
-        }
-      }
-
-      function catalogView() {
-        const page = (...kids) => h("main", { class: "wrap", id: "main", tabindex: -1 }, h("h1", null, "Catalog"), ...kids);
-        const report = db.catalog?.data;
-        const providers = db.providers?.data || [];
-        if (!report)
-          return page(
-            db.catalog?.error
-              ? h("p", { class: "notice" }, "The catalog could not be read. " + db.catalog.error)
-              : skeleton(4),
-          );
-        if (report.off)
-          return page(
-            h("p", { class: "nothing" }, h("b", null, "The catalog is switched off"), 'Add "features": {"catalog": true} to config.json to show it.'),
-          );
-        const query = (ui.catalogQ || "").trim().toLowerCase();
-        const all = report.entries || [];
-        const hostNames = [...new Set((report.hosts || []).map((host) => host.host))];
-        if (ui.catalogHost && !hostNames.includes(ui.catalogHost)) ui.catalogHost = "";
-        const entries = all
-          .filter(
-            (e) =>
-              !query ||
-              [e.name, e.kind, e.provider, e.licence, e.description, e.summary].some((v) => (v || "").toLowerCase().includes(query)),
-          )
-          .sort((a, b) => a.name.localeCompare(b.name));
-        const down = (report.hosts || []).filter((host) => host.error).map((host) => host.host);
-        return page(
-          report.error && h("p", { class: "notice" }, "The catalog could not be read. " + report.error),
-          report.readError && h("p", { class: "notice" }, "Some entries could not be read. " + report.readError),
-          report.availabilityError && !down.length && h("p", { class: "say" }, "Could not check which hosts have each dataset. " + report.availabilityError),
-          section(
-            "Add an entry",
-            "Give a HuggingFace org/name or the address of a file. The library needs a licence, so fill it in when the source does not state one.",
-            catalogAddForm(providers),
-            ui.catalogAdded && h("p", { class: "catalog-say good" }, "Added to the catalog."),
-            ui.catalogError && h("p", { class: "catalog-say bad" }, ui.catalogError),
-          ),
-          section(
-            "What is in the catalog?",
-            all.length ? `${count(all.length, "entry", "entries")}. Pick a host to see only how things are there.` : "Nothing yet.",
-            ui.approveError && h("p", { class: "catalog-say bad" }, ui.approveError),
-            down.length > 0 && h("p", { class: "say" }, `Could not reach ${down.join(" and ")}, so those hosts are not shown.`),
-            h(
-              "div",
-              { class: "filters" },
-              h(
-                "label",
-                null,
-                h("span", null, "Search"),
-                h("input", {
-                  type: "search",
-                  value: ui.catalogQ,
-                  placeholder: "Name, kind, licence, description or state",
-                  autocomplete: "off",
-                  spellcheck: "false",
-                  oninput: (e) => {
-                    ui.catalogQ = e.target.value;
-                    clearTimeout(ui.catalogTyping);
-                    ui.catalogTyping = setTimeout(render, 120);
-                  },
-                }),
-              ),
-              hostNames.length > 1 &&
-                h(
-                  "label",
-                  null,
-                  h("span", null, "Host"),
-                  h(
-                    "select",
-                    {
-                      value: ui.catalogHost || "",
-                      onchange: (e) => {
-                        ui.catalogHost = e.target.value;
-                        render();
-                      },
-                    },
-                    h("option", { value: "" }, "All hosts"),
-                    hostNames.map((host) => h("option", { value: host, key: host }, host)),
-                  ),
-                ),
-            ),
-            entries.length
-              ? h(
-                  "table",
-                  { style: "margin-top: 0.5rem", "aria-label": "Catalog" },
-                  h(
-                    "thead",
-                    null,
-                    h(
-                      "tr",
-                      null,
-                      h("th", { scope: "col" }, "Name"),
-                      h("th", { scope: "col" }, "Kind"),
-                      h("th", { scope: "col" }, "Provider"),
-                      h("th", { scope: "col" }, "Licence"),
-                      h("th", { scope: "col", class: "num" }, "Size"),
-                      h("th", { scope: "col" }, "Description"),
-                      h("th", { scope: "col" }, "Status"),
-                    ),
-                  ),
-                  h("tbody", null, entries.map(catalogRow)),
-                )
-              : h("p", { class: "nothing" }, h("b", null, query ? "No entries match" : "The catalog is empty"), query ? "Try another search." : "Use the form above to add the first entry."),
-          ),
-        );
-      }
-
-      function tokenForm(config) {
-        return h(
-          "form",
-          { class: "catalog-add", onsubmit: setTokenForm },
-          h("input", {
-            type: "password",
-            name: "token",
-            placeholder: config.tokenSet ? "New token" : "HuggingFace token",
-            autocomplete: "off",
-            "aria-label": "HuggingFace token",
-          }),
-          h("button", { type: "submit", class: "button fresh" }, config.tokenSet ? "Replace" : "Set"),
-          config.tokenSet && config.tokenSource !== "env" && h("button", { type: "button", class: "button", onclick: clearToken }, "Clear"),
-        );
-      }
-
-      async function saveToken(body) {
-        ui.tokenError = "";
-        ui.tokenSaved = false;
-        try {
-          await post("config/token", body);
-          ui.tokenSaved = true;
-          asks.config.mark = "";
-          ask("config");
-        } catch (err) {
-          ui.tokenError = said(err) || "Could not set the token.";
-          render();
-        }
-      }
-      function setTokenForm(event) {
-        event.preventDefault();
-        saveToken({ provider: "huggingface", token: new FormData(event.target).get("token") || "" });
-      }
-      const clearToken = () => saveToken({ provider: "huggingface", token: "" });
-
-      function configureView() {
-        const page = (...kids) => h("main", { class: "wrap", id: "main", tabindex: -1 }, h("h1", null, "Configure"), ...kids);
-        const config = db.config?.data;
-        if (!config)
-          return page(
-            db.config?.error
-              ? h("p", { class: "notice" }, "The configuration could not be read. " + db.config.error)
-              : skeleton(3),
-          );
-        if (config.off)
-          return page(
-            h("p", { class: "nothing" }, h("b", null, "Configure is switched off"), 'Add "features": {"catalog": true} to config.json to show it.'),
-          );
-        return page(
-          section(
-            "Providers",
-            "These can resolve a reference into a catalog entry.",
-            config.providers.length
-              ? h("div", { class: "tag-row" }, config.providers.map((p) => h("span", { class: "tag", key: p }, p)))
-              : h("p", { class: "nothing" }, "No providers are registered."),
-          ),
-          section(
-            "Hosts",
-            "SSH aliases from remote.json. The catalog shows which hosts have each dataset.",
-            config.hosts.length
-              ? h("div", { class: "tag-row" }, config.hosts.map((host) => h("span", { class: "tag", key: host }, host)))
-              : h("p", { class: "nothing" }, "No remote hosts are configured."),
-          ),
-          section(
-            "HuggingFace token",
-            "Used by the huggingface provider. Only whether one is set is shown, never its value.",
-            h(
-              "p",
-              { class: "say" },
-              config.tokenSet
-                ? config.tokenSource === "env"
-                  ? "A token is set from the environment."
-                  : "A token is set."
-                : "No token is set.",
-            ),
-            tokenForm(config),
-            ui.tokenSaved && h("p", { class: "catalog-say good" }, "Saved."),
-            ui.tokenError && h("p", { class: "catalog-say bad" }, ui.tokenError),
-          ),
-        );
-      }
-
       const countsOf = (live) => {
         const running = live.filter((j) => j.state !== "waiting").length;
         if (live.length) return `${number(running)} running, ${number(live.length - running)} waiting`;
@@ -6150,8 +5791,7 @@
             { "aria-label": "Views" },
             Object.entries(VIEWS).map(([view, label]) => {
               const datasetTab = view !== "datasets" || hasLibrary() || (url.view === view && !db.sets?.off);
-              const catalogTab = (view !== "catalog" && view !== "configure") || !!db.features?.catalog;
-              return datasetTab && catalogTab && h("a", { href: viewLink(view), "aria-current": url.view === view ? "page" : null }, label);
+              return datasetTab && h("a", { href: viewLink(view), "aria-current": url.view === view ? "page" : null }, label);
             }),
           ),
           url.view !== "now" &&
@@ -6197,9 +5837,116 @@
         commands: commandsView,
         machines: machinesView,
         datasets: datasetsView,
-        catalog: catalogView,
-        configure: configureView,
       };
+
+      // Extensions add views and panels. One that comes with rlock runs in this page and
+      // may use what is handed to it here. Any other runs in a frame of its own.
+      const ext = { shown: [], owner: {}, made: {}, asked: {}, failed: {} };
+      window.rlock = {
+        extend(name, make) {
+          if (ext.made[name] || !ext.shown.some((e) => e.name === name && e.bundled)) return;
+          const own = (path) => "ext/" + name + "/" + path;
+          const page = {
+            h,
+            said,
+            render,
+            button,
+            summary,
+            bytes,
+            section,
+            count,
+            number,
+            clock,
+            icon,
+            skeleton,
+            view: () => url.view,
+            get: (path) => get(own(path)),
+            post: (path, body) => post(own(path), body),
+            // watch keeps the answer of one of its requests fresh while one of these views is open.
+            watch(path, views) {
+              const key = name + ":" + path;
+              asks[key] = { views, path: () => own(path) };
+              return {
+                data: () => db[key]?.data,
+                error: () => db[key]?.error,
+                refresh() {
+                  asks[key].mark = "";
+                  ask(key);
+                },
+              };
+            },
+            every: (ms, run) => setInterval(() => document.hidden || run(), ms),
+          };
+          try {
+            const made = make(page) || {};
+            if (made.style) document.head.append(Object.assign(document.createElement("style"), { textContent: made.style }));
+            ext.made[name] = made;
+          } catch (err) {
+            ext.failed[name] = String(err?.message || err);
+          }
+          render();
+        },
+      };
+      function wantScript(name) {
+        if (ext.asked[name]) return;
+        ext.asked[name] = true;
+        const script = document.createElement("script");
+        script.src = "ext/" + name + "/script.js";
+        script.onerror = () => {
+          ext.failed[name] = "its script could not be loaded";
+          render();
+        };
+        document.head.append(script);
+      }
+      // drawn runs a view or panel of an extension. One that fails shows why, and the rest of the page stays.
+      function drawn(e, kind, id, title) {
+        const shell = (...kids) =>
+          kind === "views" ? h("main", { class: "wrap", id: "main", tabindex: -1 }, h("h1", null, title), ...kids) : section(title, "", ...kids);
+        const broken = (why) => shell(h("p", { class: "notice" }, `The ${e.name} extension does not work: ${why}.`));
+        if (ext.failed[e.name]) return broken(ext.failed[e.name]);
+        const made = ext.made[e.name];
+        if (!made) {
+          wantScript(e.name);
+          return shell(skeleton(3));
+        }
+        if (!made[kind]?.[id]) return broken(`it has no ${title} to show`);
+        try {
+          const out = made[kind][id]();
+          return kind === "views" ? out : shell(out);
+        } catch (err) {
+          return broken(String(err?.message || err));
+        }
+      }
+      function panelsOn(view) {
+        const panels = ext.shown.flatMap((e) => (e.bundled ? e.panels.filter((p) => p.on === view).map((p) => drawn(e, "panels", p.id, p.title)) : []));
+        return panels.length ? [h("div", { class: "wrap" }, panels)] : [];
+      }
+      async function loadExtensions() {
+        if (loadExtensions.busy || asleep(loadExtensions)) return;
+        loadExtensions.busy = true;
+        loadExtensions.at = Date.now();
+        try {
+          const shown = (await get("extensions")).data;
+          for (const view in ext.owner)
+            if (!shown.some((e) => e.name === ext.owner[view] && e.views.some((v) => v.id === view))) {
+              delete VIEWS[view];
+              delete PAGES[view];
+              delete ext.owner[view];
+            }
+          for (const e of shown)
+            for (const v of e.views) {
+              if (PAGES[v.id] && ext.owner[v.id] !== e.name) continue;
+              ext.owner[v.id] = e.name;
+              VIEWS[v.id] = v.label;
+              PAGES[v.id] = () => drawn(e, "views", v.id, v.label);
+            }
+          ext.shown = shown;
+          // A link to a view of an extension only counts once the extension is known.
+          url = read();
+        } catch {}
+        loadExtensions.busy = false;
+        render();
+      }
 
       function render(onlyBar) {
         const live = liveJobs();
@@ -6218,7 +5965,7 @@
         const fold = closing && rollUp(key);
         const focus = document.activeElement;
         const row = focus?.closest("[data-flip]")?.dataset.flip;
-        patch(view, [PAGES[url.view](live, issues)].flat());
+        patch(view, [PAGES[url.view](live, issues), panelsOn(url.view)].flat());
         draw();
         if (focus !== document.activeElement && focus !== document.body)
           (focus?.isConnected ? focus : elementOf(row)?.querySelector("button"))?.focus({ preventScroll: true });
@@ -6292,9 +6039,6 @@
           path: () => "advice",
           shape: (list) => new Map(list.map((a) => [a.project + "\0" + a.command, a])),
         },
-        catalog: { views: ["catalog"], path: () => "catalog" },
-        providers: { views: ["catalog", "configure"], path: () => "providers" },
-        config: { views: ["configure"], path: () => "config" },
       };
       async function ask(name) {
         const want = asks[name];
@@ -6453,6 +6197,7 @@
         loadPC();
         loadSets();
         loadFeatures();
+        loadExtensions();
         loadRuns();
       }
 
@@ -6516,13 +6261,8 @@
       setInterval(loadMac, 3 * SECOND);
       setInterval(loadPC, 3 * SECOND);
       setInterval(loadSets, MINUTE);
-      // Downloads move on without any run ending, so the catalog is asked again.
-      setInterval(() => {
-        if (document.hidden || url.view !== "catalog") return;
-        asks.catalog.mark = "";
-        ask("catalog");
-      }, 15 * SECOND);
       setInterval(loadFeatures, MINUTE);
+      setInterval(loadExtensions, MINUTE);
       setInterval(loadEC2, 5 * SECOND);
       setInterval(() => document.hidden || loadRuns(), 5 * SECOND);
       setInterval(tick, SECOND);

@@ -94,7 +94,7 @@ func plainHelp(name string, args []string) (rest []string, shown bool) {
 	switch {
 	case first && (name == "gpu" || name == "service"):
 		return []string{"status", "-h"}, false
-	case first && slices.Contains([]string{"job", "catalog", "ec2", "runpod", "mcp", "hook", "temperature"}, name):
+	case first && (slices.Contains([]string{"job", "ec2", "runpod", "mcp", "hook", "temperature"}, name) || isExtension(name)):
 	case name == "runpod" && slices.ContainsFunc(args, isHelpFlag):
 	case name == "ec2" && args[0] != "up" && args[0] != "down" && slices.ContainsFunc(args, isHelpFlag):
 	default:
@@ -381,7 +381,6 @@ func pages(s, mine setup) []page {
 	batches := s.ec2 || s.runpod
 	targets := strings.Join(slices.DeleteFunc([]string{when(s.ec2, "ec2"), when(s.runpod, "runpod")}, func(t string) bool { return t == "" }), "|")
 	pc := when(s.remote, "[-pc] ")
-	host := when(s.remote, "[-host alias] ")
 
 	feature := func(on bool, part, names string) need {
 		return need{on, part, fmt.Sprintf(`"features": {%s} in config.json (docs/optional-parts.md)`, names)}
@@ -402,8 +401,6 @@ func pages(s, mine setup) []page {
 		needGPU        = feature(mine.on.GPU, "GPU jobs", `"gpu": true`)
 		needDownloads  = feature(mine.on.Downloads, "a download queue", `"downloads": true`)
 		needDatasets   = feature(mine.on.Datasets, "a dataset library", `"datasets": true`)
-		needCatalog    = feature(mine.on.Catalog, "the catalog of models and datasets", `"catalog": true, "datasets": true`)
-		needAsking     = need{mine.on.Catalog || mine.remote, needCatalog.part, needCatalog.how + " on the machine that keeps the files"}
 		needJobs       = need{mine.on.Detach || mine.on.Containers || mine.on.GPU || mine.ec2 || mine.runpod, needDetach.part, needDetach.how}
 		needMCP        = feature(mine.on.Containers && mine.on.Detach, "", `"containers": true, "detach": true`)
 	)
@@ -594,70 +591,9 @@ func pages(s, mine setup) []page {
 			flags:    map[string]need{"pc": needPC},
 		},
 		{
-			name: "catalog", group: "Downloads", short: "ask for models and datasets, and keep a list of them", needs: []need{needCatalog},
-			usage: []string{"catalog request <ref or name> " + host + "[-unpack] [-json]", "catalog status [name] " + host + "[-json]", "catalog cancel|retry|approve <name> " + host + "[-json]", "catalog list [-json]", "catalog add <ref>", "catalog sync " + pc + "<name>", "catalog rm [-files] <name>", "catalog worker [-until-idle]"},
-			text: []string{
-				"A ref is a HuggingFace org/name, the page of such a repo, or the address of one file. Each word after rlock catalog has flags of its own: rlock catalog request -h.",
-				"request puts a download in the queue of the machine that should have the files, and returns at once. status shows how far it is, and where a job finds the files. list, add, sync and rm are for a list that you keep and download by hand.",
-			},
-			examples: []example{{"catalog request openai-community/gpt2", "ask for a model"}, {"catalog status", "show the queue"}},
-		},
-		{
-			name: "catalog request", short: "ask for a model or dataset", needs: []need{needAsking},
-			usage:    []string{"catalog request <ref or name> " + host + "[-unpack] [-name n] [-kind model|dataset] [-provider http|huggingface] [-about \"...\"] [-licence \"...\"] [-sha256 sum] [-json]"},
-			text:     []string{"The answer is ready with the path of the files, or says that they are on their way. Asking twice is safe. A licence is needed, so give it when the source does not state one. With -unpack and the name of a dataset that is there, its archives are unpacked."},
-			examples: []example{{"catalog request openai-community/gpt2", "ask for a model"}, {"catalog request https://example.org/images.zip -licence cc0 -unpack", "ask for a file and unpack it"}},
-			flags:    map[string]need{"host": needPC}, hidden: []string{"license"},
-		},
-		{
-			name: "catalog status", short: "show how far the requests are", usage: []string{"catalog status [name] " + host + "[-json]"}, needs: []need{needAsking},
-			text:     []string{"The states are queued, approval, downloading, unpacking, ready, failed and cancelled. Without a name it shows all requests."},
-			examples: []example{{"catalog status gpt2", "show one request"}},
-			flags:    map[string]need{"host": needPC},
-		},
-		{
-			name: "catalog cancel", short: "stop a request", usage: []string{"catalog cancel <name> " + host + "[-json]"}, needs: []need{needAsking},
-			text:     []string{"What has arrived stays, and a retry goes on from there."},
-			examples: []example{{"catalog cancel gpt2", "stop one request"}},
-			flags:    map[string]need{"host": needPC},
-		},
-		{
-			name: "catalog retry", short: "queue a failed or cancelled request again", usage: []string{"catalog retry <name> " + host + "[-json]"}, needs: []need{needAsking},
-			examples: []example{{"catalog retry gpt2", "try one request again"}},
-			flags:    map[string]need{"host": needPC},
-		},
-		{
-			name: "catalog approve", short: "let a request that waits for approval go ahead", usage: []string{"catalog approve <name> " + host + "[-json]"}, needs: []need{needAsking},
-			text:     []string{"Requests only wait for approval when catalog_approve_over is set in config.json. The dashboard has a button for it."},
-			examples: []example{{"catalog approve gpt2", "approve one request"}},
-			flags:    map[string]need{"host": needPC},
-		},
-		{
-			name: "catalog list", short: "show the list that this machine keeps", usage: []string{"catalog list [-json] [-dir folder]"}, needs: []need{needCatalog},
-			examples: []example{{"catalog list", "show every entry"}},
-		},
-		{
-			name: "catalog add", short: "put a model or dataset on the list", needs: []need{needCatalog},
-			usage:    []string{"catalog add <ref> [-name n] [-kind model|dataset] [-provider http|huggingface] [-about \"...\"] [-licence \"...\"] [-sha256 sum] [-dir folder]"},
-			text:     []string{"It downloads nothing yet. An entry never replaces one from another source: give it another name, or remove that one first."},
-			examples: []example{{"catalog add openai-community/gpt2", "add a model"}, {"catalog add https://example.org/images.zip -about \"Photos of birds\" -licence cc0", "add a file"}},
-			hidden:   []string{"license"},
-		},
-		{
-			name: "catalog sync", short: "download an entry of the list into the dataset library", usage: []string{"catalog sync " + pc + "[-rate 700k] [-parallel 4] [-dir folder] <name>"}, needs: []need{needCatalog},
-			text:     []string{"It waits for its turn with every other download. Run it again to resume."},
-			examples: []example{{"catalog sync gpt2", "download one entry"}},
-			flags:    map[string]need{"pc": needPC}, hidden: []string{"serve"},
-		},
-		{
-			name: "catalog rm", short: "remove an entry from the list", usage: []string{"catalog rm [-files] [-dir folder] <name>"}, needs: []need{needCatalog},
-			text:     []string{"With -files it also deletes the files that a sync or a request brought to this machine, and what was unpacked from them. Everything else stays."},
-			examples: []example{{"catalog rm gpt2", "remove the entry and keep the files"}},
-		},
-		{
-			name: "catalog worker", short: "download what is in the queue of this machine", usage: []string{"catalog worker [-until-idle]"}, needs: []need{needCatalog},
-			text:     []string{"A request starts one by itself, which leaves when the queue is empty. Run it as a service to go on by itself after a restart."},
-			examples: []example{{"catalog worker", "download requests until you stop it"}},
+			name: "extensions", group: "Set up", short: "list the extensions of this machine, and which are on", usage: []string{"extensions [-json]"},
+			text:     []string{"An extension adds commands, tools of rlock mcp and pages of the dashboard. Some come with rlock, and others are folders beside config.json. All are off until \"extensions\" in config.json names them. rlock never installs or updates one."},
+			examples: []example{{"extensions", "show what is there"}},
 		},
 		{
 			name: "init", group: "Set up", short: "write a .rlock.json for a project", usage: []string{"init [-f] [dir]"},
@@ -696,7 +632,7 @@ func pages(s, mine setup) []page {
 	for i := range all {
 		all[i].usage = slices.DeleteFunc(all[i].usage, func(line string) bool { return line == "" })
 	}
-	return all
+	return withExtensions(all, s, mine, needPC)
 }
 
 func downloadPage(s setup, pc string, needPC, needDownloads, needDatasets need) page {

@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/pubhond/rlock/ext"
 	"github.com/pubhond/rlock/history"
 	"github.com/pubhond/rlock/joblog"
 	"github.com/pubhond/rlock/lock"
@@ -484,7 +485,7 @@ func mcpCmd(args []string) int {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	if err := mcp.Serve(ctx, os.Stdin, os.Stdout, mcp.Options{GPU: s.on.GPU, Catalog: s.on.Catalog}); err != nil && ctx.Err() == nil {
+	if err := mcp.Serve(ctx, os.Stdin, os.Stdout, mcp.Options{GPU: s.on.GPU, Extensions: loadExtensions(ext.Host{}).Enabled()}); err != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "[rlock]", err)
 		return 1
 	}
