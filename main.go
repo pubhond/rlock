@@ -618,6 +618,9 @@ func runCmd(args []string, worker *workerRun, detached *workerRun) (code int) {
 			plan.Host = ""
 		}
 	}
+	if worker != nil && worker.job.Withdrawn != nil {
+		res.Leave = func(context.Context, lock.Place) bool { return worker.job.Withdrawn() }
+	}
 	var away time.Duration
 	goChecks := onlyGoWork(cfg, display, cwd)
 	announced := false
@@ -626,7 +629,11 @@ func runCmd(args []string, worker *workerRun, detached *workerRun) (code int) {
 		if plan.Host != "" {
 			fmt.Fprintf(os.Stderr, "[rlock] sending to %s: %s\n", plan.Host, job.estimate())
 			job.startsAt("pc")
-			sent, err := plan.Run(ctx, opts.request(remote.Job{Args: cmdArgs, Display: display, Resource: name, Wait: *wait, Project: id.Project, Worktree: id.Worktree, GoChecks: goChecks}))
+			var leave func(context.Context) bool
+			if *target == "auto" && job.moves != nil {
+				leave = func(ctx context.Context) bool { return job.moves.leaves(ctx, plan, name) }
+			}
+			sent, err := plan.Run(ctx, opts.request(remote.Job{Args: cmdArgs, Display: display, Resource: name, Wait: *wait, Project: id.Project, Worktree: id.Worktree, GoChecks: goChecks, Leave: leave}))
 			if opts.Detach && sent.JobID != "" && ctx.Err() == nil {
 				queued, e := plan.Queued(ctx, sent.JobID)
 				if e != nil {
@@ -647,6 +654,11 @@ func runCmd(args []string, worker *workerRun, detached *workerRun) (code int) {
 			case ctx.Err() != nil:
 				fmt.Fprintln(os.Stderr, "[rlock]", err)
 				return exitSignal
+			case errors.Is(err, remote.ErrWithdrawn):
+				job.waits()
+				job.me.Arrived = start
+				fmt.Fprintf(os.Stderr, "[rlock] the EC2 worker has room, so this run left the queue of %s to go there.\n", plan.Host)
+				plan.Host = ""
 			case *target == "auto" && errors.Is(err, remote.ErrUnavailable):
 				job.waits()
 				unreachable = true
@@ -699,6 +711,10 @@ func runCmd(args []string, worker *workerRun, detached *workerRun) (code int) {
 		}
 		lease, err := job.acquire(waitCtx)
 		stopWaiting()
+		if errors.Is(err, lock.ErrLeft) && worker != nil {
+			worker.result = history.Run{Start: start, Outcome: history.Withdrawn}
+			return exitTimeout
+		}
 		if errors.Is(err, lock.ErrLeft) {
 			job.startsAt("ec2")
 			job.say("moved to EC2 after %s", (time.Since(start) - away).Round(time.Second))

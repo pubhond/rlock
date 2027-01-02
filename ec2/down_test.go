@@ -585,6 +585,46 @@ func TestNoNewJobs(t *testing.T) {
 	}
 }
 
+func TestIdleMinutes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		minutes int
+		idle    time.Duration
+		gone    bool
+		ends    float64
+	}{
+		"default, after 9":  {idle: 9 * time.Minute, ends: 60},
+		"default, after 11": {idle: 11 * time.Minute, gone: true},
+		"20, after 11":      {minutes: 20, idle: 11 * time.Minute, ends: 540},
+		"20, after 21":      {minutes: 20, idle: 21 * time.Minute, gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			if tc.minutes > 0 {
+				writeFiles(t, w.dir, map[string]string{"config/ec2-adhoc.json": strings.Replace(testSettings, `"slots":24`, fmt.Sprintf(`"slots":24,"idle_minutes":%d`, tc.minutes), 1)})
+			}
+			w.up()
+			w.idle(tc.idle)
+			if !tc.gone {
+				c, err := ec2.Load(w.manager.Global)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, err := c.Status(t.Context())
+				if err != nil || s.StopAt-s.Observed != tc.ends {
+					t.Errorf("stops in %v s, want %v: %v", s.StopAt-s.Observed, tc.ends, err)
+				}
+			}
+			if err := w.manager.Tidy(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			_, err := ec2.Load(w.manager.Global)
+			if gone := err != nil; gone != tc.gone {
+				t.Errorf("removed = %v, want %v: %v", gone, tc.gone, err)
+			}
+		})
+	}
+}
+
 func TestAdhocStatusShowsTheRealEnd(t *testing.T) {
 	w := newRunning(t, nil)
 	w.idle(4 * time.Minute)

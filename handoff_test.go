@@ -24,6 +24,7 @@ import (
 func TestMain(m *testing.M) {
 	if os.Getenv("RLOCK_TEST_RUN") != "" {
 		moveEvery, moveAgain, moveSettle = 50*time.Millisecond, 50*time.Millisecond, 300*time.Millisecond
+		leaveEvery = 200 * time.Millisecond
 		free, err := strconv.ParseFloat(os.Getenv("RLOCK_TEST_FREE_GB"), 64)
 		if err != nil {
 			free = 24
@@ -76,6 +77,7 @@ echo '{"InstanceId":"i-aaaaaaaa","State":{"Name":"'$state'"},"PublicIpAddress":"
 echo rsync >> "$STUB/calls"
 for arg; do from=$to; to=$arg; done
 case "$to" in
+ pc:*) mkdir -p "$STUB/pc-home/${to#pc:}" && cp -R "$from." "$STUB/pc-home/${to#pc:}";;
  rlock@*) test ! -e "$STUB/no-upload" && rm -rf "$STUB/incoming" && cp -R "$from" "$STUB/incoming";;
  *) cp -R "$STUB/results/." "$to";;
 esac
@@ -83,8 +85,12 @@ esac
 		"bin/ssh": `#!/bin/sh
 for last; do :; done
 case "$*" in
- *\ pc\ *status\ -json) cat "$STUB/pc";;
- *\ pc\ *) echo pc >> "$STUB/calls"; exit 9;;
+ *\ pc\ *status\ -json) test ! -e "$STUB/real" && exec cat "$STUB/pc"; HOME="$STUB/pc-home" RLOCK_DIR="$STUB/pc-home/state" exec "$RLOCK_BIN" status -json;;
+ *\ pc\ *)
+  echo pc >> "$STUB/calls"; test -e "$STUB/real" || exit 9
+  while [ "$1" != pc ]; do shift; done; shift
+  export HOME="$STUB/pc-home" RLOCK_DIR="$STUB/pc-home/state"; cd "$HOME"
+  case "$1" in *rlock) shift; exec "$RLOCK_BIN" "$@";; *) exec sh -c "$*";; esac;;
  *rlock-worker\ status) echo status >> "$STUB/calls"; cat "$STUB/status";;
  *rlock-worker\ begin*) echo begin >> "$STUB/calls";;
  *rlock-worker\ submit*) echo submit >> "$STUB/calls"; cat > "$STUB/job.json"; test -e "$STUB/after" && cp "$STUB/after" "$STUB/status"; :;;
@@ -99,7 +105,7 @@ esac
 	if out, err := exec.Command("git", "init", "-q", s.repo).CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
-	s.env = []string{"HOME=" + s.home, "STUB=" + s.stub, "PATH=" + s.stub + "/bin:" + os.Getenv("PATH"), "RLOCK_TEST_RUN=1", "TMPDIR=" + os.TempDir()}
+	s.env = []string{"HOME=" + s.home, "STUB=" + s.stub, "PATH=" + s.stub + "/bin:" + os.Getenv("PATH"), "RLOCK_TEST_RUN=1", "RLOCK_BIN=" + os.Args[0], "TMPDIR=" + os.TempDir()}
 	return s
 }
 
@@ -204,6 +210,30 @@ func (s *site) queue() []lock.Info {
 		s.t.Fatal(err)
 	}
 	return r.State().Queue
+}
+
+func (s *site) holdPC() (release func()) {
+	s.t.Helper()
+	s.write(s.home+"/.config/rlock", map[string]string{"config.json": `{"targets":{"pc":{"allow":true}}}`})
+	s.write(s.stub, map[string]string{"real": "", "pc-home/.config/rlock/config.json": "{}"})
+	r, err := lock.Open(filepath.Join(s.stub, "pc-home", "state"), "heavy")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	lease, err := r.Acquire(s.t.Context(), lock.Info{Project: "other", Command: "holder", PID: os.Getpid()}, nil)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return sync.OnceFunc(func() { lease.Release() })
+}
+
+func (s *site) pc() lock.State {
+	s.t.Helper()
+	r, err := lock.Open(filepath.Join(s.stub, "pc-home", "state"), "heavy")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return r.State()
 }
 
 func (s *site) hold() (release func()) { return s.holdAs("other") }
@@ -326,6 +356,55 @@ func TestBusyPC(t *testing.T) {
 			}
 			if said := c.err.String(); !strings.Contains(said, "pc is busy") || strings.Contains(said, "running on this machine because") {
 				t.Errorf("says %q", said)
+			}
+		})
+	}
+}
+
+func TestRunLeavesTheQueueOfThePC(t *testing.T) {
+	t.Parallel()
+	full := strings.Replace(roomy, `"running":0`, `"running":4`, 1)
+	for name, tc := range map[string]struct {
+		args    []string
+		started bool
+		want    string
+	}{
+		"waits there":     {want: "ran there\n"},
+		"runs there":      {started: true, want: "ran on the PC\n"},
+		"only for the PC": {args: []string{"-target", "pc"}, want: "ran on the PC\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t)
+			s.env = append(s.env, "RLOCK_TEST_FREE_GB=1")
+			defer s.hold()()
+			release := s.holdPC()
+			defer release()
+			s.write(s.stub, map[string]string{"status": full})
+			c := s.run(append(tc.args, "--", "sh", "-c", `until test -e "$STUB/go"; do sleep 0.05; done; echo ran on the PC`)...)
+			s.until("waits at the PC", func() bool { return len(s.pc().Queue) == 1 })
+			if tc.started {
+				release()
+				s.until("starts at the PC", func() bool { return len(s.pc().Queue) == 0 && len(s.pc().Running()) == 1 })
+			}
+			s.write(s.stub, map[string]string{"status": roomy})
+			if tc.want != "ran there\n" {
+				time.Sleep(time.Second)
+				release()
+				s.write(s.stub, map[string]string{"go": ""})
+			}
+			if code := s.ends(c); code != 0 || c.out.String() != tc.want {
+				t.Errorf("exit code %d, output %q, want %q\n%s", code, c.out.String(), tc.want, c.err.String())
+			}
+			if moved := slices.Contains(s.calls(), "submit"); moved != (tc.want == "ran there\n") {
+				t.Errorf("sent to EC2 = %v", moved)
+			}
+			s.until("the PC is clean", func() bool {
+				left, _ := os.ReadDir(filepath.Join(s.stub, "pc-home", ".cache", "rlock", "jobs"))
+				return len(left) == 0 && len(s.pc().Queue) == 0
+			})
+			if runs := s.history(); len(runs) != 1 || runs[0].Outcome != history.OK {
+				t.Errorf("history = %+v", runs)
 			}
 		})
 	}

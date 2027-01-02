@@ -25,6 +25,7 @@ const (
 	Unknown     = "unknown"
 	GaveUp      = "gave_up"
 	Interrupted = "interrupted"
+	Withdrawn   = "withdrawn"
 )
 
 type Run struct {

@@ -54,6 +54,8 @@ func TestLoadSettings(t *testing.T) {
 		"account":                   {old: "012345678901", new: "123"},
 		"no types":                  {old: `["c7i.8xlarge","c7a.8xlarge"]`, new: `[]`},
 		"no slots":                  {old: `"slots":24`, new: `"slots":0`},
+		"idle for too short":        {old: `"slots":24`, new: `"slots":24,"idle_minutes":2`},
+		"idle for too long":         {old: `"slots":24`, new: `"slots":24,"idle_minutes":31`},
 		"too many slots":            {old: `"slots":24`, new: `"slots":33`},
 		"no network":                {old: "vpc-12345678", new: ""},
 		"no image":                  {old: "ami-0123456789abcdef0", new: ""},

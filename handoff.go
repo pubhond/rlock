@@ -34,6 +34,7 @@ var (
 	moveEvery  = 5 * time.Second
 	moveAgain  = time.Minute
 	moveSettle = 2 * time.Second
+	leaveEvery = 15 * time.Second
 
 	usesDocker   = regexp.MustCompile(`\b(?:docker|docker-compose|podman|supabase|testcontainers)\b`)
 	shellText    = regexp.MustCompile(`\b(ba|da|z)?sh\s+(-\S+\s+(\w+\s+)?)*-\w*c\s+$`)
@@ -215,14 +216,52 @@ func (m *mover) lacks(ctx context.Context, worker *ec2.Worker) ([]string, error)
 }
 
 func (m *mover) beats(ctx context.Context, plan remote.Plan, resource string) bool {
-	worker, ok := ec2.Running(match.GlobalPath(), time.Now())
-	if !ok || m.stays != "" || hasInput(os.Stdin) {
+	worker := m.worker()
+	if worker == nil {
 		return false
 	}
 	pc, err := plan.State(ctx, resource)
-	if err != nil || len(pc.Running())+len(pc.Queue) == 0 {
-		return false
+	return err == nil && len(pc.Running())+len(pc.Queue) > 0 && m.fits(ctx, worker)
+}
+
+func (m *mover) leaves(ctx context.Context, plan remote.Plan, resource string) bool {
+	mine := func(i lock.Info) bool {
+		return i.Project == m.project && i.Worktree == m.worktree && i.Command == m.command
 	}
+	tick := time.NewTicker(leaveEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+		worker := m.worker()
+		if worker == nil {
+			continue
+		}
+		pc, err := plan.State(ctx, resource)
+		if err != nil {
+			continue
+		}
+		if slices.ContainsFunc(slices.Concat(pc.Running(), pc.Light), mine) {
+			return false
+		}
+		if slices.ContainsFunc(pc.Queue, mine) && m.fits(ctx, worker) {
+			return true
+		}
+	}
+}
+
+func (m *mover) worker() *ec2.Worker {
+	if m.stays != "" || hasInput(os.Stdin) {
+		return nil
+	}
+	worker, _ := ec2.Running(match.GlobalPath(), time.Now())
+	return worker
+}
+
+func (m *mover) fits(ctx context.Context, worker *ec2.Worker) bool {
 	if why, err := m.pack(worker); why != "" || err != nil || worker.SameRoot(m.carry.Root(), m.reads) {
 		return false
 	}

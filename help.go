@@ -522,7 +522,7 @@ func pages(s, mine setup) []page {
 			name: "ec2 up", short: "start an EC2 worker for a few hours, which costs money", usage: []string{"ec2 up [-hours 6]"}, needs: []need{needAdhoc, {mine.mac, "", "macOS, because launchd removes the worker again"}},
 			text: []string{
 				"Only the user decides to start a worker. An agent asks first and never runs this by itself.",
-				"It rents a Spot instance in the AWS account of ec2-adhoc.json, installs the tools and runs a test job. The worker is removed after 10 minutes without a job, and at the latest after -hours. A snapshot of the downloads stays, so that the next worker starts sooner. AWS bills the snapshot too.",
+				"It rents a Spot instance in the AWS account of ec2-adhoc.json, installs the tools and runs a test job. The worker is removed after 10 minutes without a job, or idle_minutes in that file, and at the latest after -hours. A snapshot of the downloads stays, so that the next worker starts sooner. AWS bills the snapshot too.",
 			},
 			examples: []example{{"ec2 up -hours 3", "start a worker that is removed after 3 hours at the latest"}},
 		},
