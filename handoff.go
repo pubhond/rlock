@@ -44,7 +44,12 @@ var (
 	assignment   = regexp.MustCompile(`^\w+\+?=`)
 	duration     = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
 	program      = regexp.MustCompile(`^[A-Za-z0-9][\w.+-]*$`)
+	textEnd      = regexp.MustCompile(`(?:^|[^<])<<-?[ \t]*["'\\]?(\w+)`)
+	choices      = regexp.MustCompile(`(\bcase\s+\S+\s+in\b|;;&?|;&)\s*\(?[^();\n]*\)`)
+	lastChoice   = regexp.MustCompile(`^(?:;;&?|;&)\s*esac\b`)
+	function     = regexp.MustCompile(`(?:^|[\s;&|{}])(?:function[ \t]+([\w.+-]+)|([\w.+-]+)[ \t]*\([ \t]*\))`)
 	leading      = strings.Fields("if then do else elif while until ! exec env time nohup command builtin xargs sudo timeout")
+	skipFunction = strings.Fields("exec env nohup command xargs sudo timeout")
 	builtins     = strings.Fields("[ alias bg break cd continue declare done echo esac eval exit export false fc fg fi for case function getopts hash in jobs kill let local printf pwd read readonly return set shift source test times trap true type typeset ulimit umask unalias unset wait")
 )
 
@@ -202,7 +207,7 @@ func (m *mover) send(ctx context.Context, p lock.Place, worker *ec2.Worker, want
 	if !room.Carries {
 		return false, m.later(p, "the EC2 worker was started by an older rlock, which cannot take waiting jobs")
 	}
-	names := slices.DeleteFunc(programs(m.args[0]+"\n"+m.command+"\n"+m.carry.Shell()), func(name string) bool {
+	names := slices.DeleteFunc(programs(append([]string{m.args[0], m.command}, m.carry.Shell()...)...), func(name string) bool {
 		_, err := exec.LookPath(name)
 		return err != nil
 	})
@@ -284,24 +289,64 @@ func withoutExpansions(text string) string {
 	return text
 }
 
-func programs(text string) []string {
-	text = strings.ReplaceAll(text, "\\\n", " ")
-	text = withoutExpansions(withoutQuotes(text))
+func programs(texts ...string) []string {
 	var names []string
+	for _, text := range texts {
+		for _, name := range programsOf(text) {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+func programsOf(text string) []string {
+	text = strings.ReplaceAll(text, "\\\n", " ")
+	text = withoutExpansions(withoutQuotes(withoutTextEnds(text)))
+	text = choices.ReplaceAllStringFunc(text, func(found string) string {
+		if lastChoice.MatchString(found) {
+			return found
+		}
+		return ";"
+	})
+	var names, functions []string
+	for _, m := range function.FindAllStringSubmatch(text, -1) {
+		functions = append(functions, m[1]+m[2])
+	}
 	for _, step := range separator.Split(text, -1) {
-		words := strings.Fields(step)
+		words, always := strings.Fields(step), false
 		for len(words) > 0 {
 			word := strings.TrimLeft(words[0], "@")
 			if !slices.Contains(leading, word) && !assignment.MatchString(word) && !duration.MatchString(word) && !strings.HasPrefix(word, "-") {
-				if program.MatchString(word) && !slices.Contains(builtins, word) && !slices.Contains(names, word) {
+				if program.MatchString(word) && !slices.Contains(builtins, word) && (always || !slices.Contains(functions, word)) {
 					names = append(names, word)
 				}
 				break
 			}
+			always = always || slices.Contains(skipFunction, word)
 			words = words[1:]
 		}
 	}
 	return names
+}
+
+func withoutTextEnds(text string) string {
+	var out strings.Builder
+	var ends []string
+	for line := range strings.SplitSeq(text, "\n") {
+		if len(ends) > 0 && strings.TrimLeft(line, "\t") == ends[0] {
+			ends = ends[1:]
+			continue
+		}
+		if len(ends) == 0 {
+			for _, m := range textEnd.FindAllStringSubmatch(line, -1) {
+				ends = append(ends, m[1])
+			}
+		}
+		out.WriteString(line + "\n")
+	}
+	return out.String()
 }
 
 func withoutQuotes(text string) string {

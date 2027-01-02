@@ -20,6 +20,8 @@ case $machine in
     uv=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
     shellcheck=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
     actionlint=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    tflint=cca9d13e2e1d7a2c627af60ff899a3c9b74212899416aeb96ec764d2ef954537
+    trivy=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 trivyarch=64bit
     ;;
   aarch64)
     arch=arm64 chrome=chrome-linux-arm64
@@ -28,12 +30,16 @@ case $machine in
     uv=8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef
     shellcheck=67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed
     actionlint=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+    tflint=560da89aacf59389d4eb029730dd5b109b7288096c32f2726a0d9e783a5ea8eb
+    trivy=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 trivyarch=ARM64
     ;;
 esac
 fetch https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_$arch.zip terraform.zip $terraform &
 fetch $github/astral-sh/uv/releases/download/0.14.0/uv-$machine-unknown-linux-gnu.tar.gz uv.tar.gz $uv &
 fetch $github/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.$machine.tar.gz shellcheck.tar.gz $shellcheck &
 fetch $github/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_$arch.tar.gz actionlint.tar.gz $actionlint &
+fetch $github/terraform-linters/tflint/releases/download/v0.64.0/tflint_linux_$arch.zip tflint.zip $tflint &
+fetch $github/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-$trivyarch.tar.gz trivy.tar.gz $trivy &
 fetch $github/bufbuild/buf/releases/download/v1.76.0/buf-Linux-$machine buf $buf &
 fetch https://registry.npmjs.org/agent-browser/-/agent-browser-0.36.0.tgz agent-browser.tgz 858a753760034d73c6bc17dd895f91141ef03c3fcca978348b378e26d2d617e4 &
 fetch https://registry.npmjs.org/pnpm/-/pnpm-10.33.0.tgz pnpm.tgz bfcc1bcbad279b13a516c446a75b3c58b6904b45d57a1951411015e50b751a80 &
@@ -43,10 +49,12 @@ failed=
 for job in $(jobs -p); do wait "$job" || failed=1; done
 [[ -z $failed ]]
 python3 -m zipfile -e terraform.zip terraform
+python3 -m zipfile -e tflint.zip .
 tar -xzf uv.tar.gz --strip-components=1
 tar -xzf shellcheck.tar.gz --strip-components=1
 tar -xzf actionlint.tar.gz actionlint
-install -m 755 terraform/terraform uv uvx shellcheck actionlint buf "$bin"
+tar -xzf trivy.tar.gz trivy
+install -m 755 terraform/terraform uv uvx shellcheck actionlint tflint trivy buf "$bin"
 npm install --global --ignore-scripts --no-fund --no-audit --loglevel error ./agent-browser.tgz ./pnpm.tgz
 UV_TOOL_DIR=/usr/local/lib/uv-tools UV_TOOL_BIN_DIR=$bin UV_PYTHON_PREFERENCE=only-system uv tool install --quiet --no-build --exclude-newer 2026-12-31 ./$copier
 chmod 644 /usr/local/lib/uv-tools/.lock

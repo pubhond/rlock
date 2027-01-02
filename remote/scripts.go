@@ -25,7 +25,7 @@ func (b *bundle) projectText(cwd string) string {
 	read = func(text string, dirs []string, shell bool) {
 		text = comment.ReplaceAllString(text, "")
 		if shell {
-			b.shell.WriteString(text + "\n")
+			b.shell = append(b.shell, text)
 		}
 		out.WriteString(text)
 		out.WriteByte('\n')

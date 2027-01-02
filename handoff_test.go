@@ -505,6 +505,37 @@ func TestProgramsInQuotes(t *testing.T) {
 	}
 }
 
+func TestProgramsInScripts(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		texts []string
+		want  []string
+	}{
+		"function of the script":          {[]string{"lint() {\n  tee out\n}\nlint a"}, []string{"tee"}},
+		"function with the word function": {[]string{"function lint {\n  tee out\n}\nlint a"}, []string{"tee"}},
+		"function on one line":            {[]string{"lint () { tee out; }; lint a"}, []string{"tee"}},
+		"function around the program":     {[]string{"jq() { command jq -r \"$@\"; }\njq . a.json"}, []string{"jq"}},
+		"function of another script":      {[]string{"jq() { tee out; }", "jq . a.json"}, []string{"tee", "jq"}},
+		"call without arguments":          {[]string{"(jq)\ntee out"}, []string{"jq", "tee"}},
+		"choices of a case":               {[]string{"case $1 in\n  lint | sort) tee out ;;\n  (jq) buf lint ;;\n  *) gh pr list ;;\nesac"}, []string{"tee", "buf", "gh"}},
+		"choices on one line":             {[]string{"case \"$1\" in lint|sort) tee out;; jq) buf lint;; esac"}, []string{"tee", "buf"}},
+		"choice that goes on":             {[]string{"case $1 in\n  lint) tee out ;;&\n  sort) buf lint ;&\n  jq) gh pr list ;;\nesac"}, []string{"tee", "buf", "gh"}},
+		"command after a case":            {[]string{"(case $1 in a) tee out;; esac | jq .)\n(case $1 in a) tee out;; esac; buf lint)"}, []string{"tee", "jq", "buf"}},
+		"loop over the output":            {[]string{"for f in $(jq . a.json); do tee $f; done"}, []string{"tee", "jq"}},
+		"end of a text":                   {[]string{"cat >tool <<'SORT'\ntee out\nSORT\njq . a.json"}, []string{"cat", "tee", "jq"}},
+		"end of an indented text":         {[]string{"cat <<-SORT\n\ttee out\n\tSORT\njq . a.json"}, []string{"cat", "tee", "jq"}},
+		"text in a word":                  {[]string{"jq . <<<sort\nsort"}, []string{"jq", "sort"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := programs(tc.texts...); !slices.Equal(got, tc.want) {
+				t.Errorf("programs(%q) = %q, want %q", tc.texts, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUpCountsWaitingJobs(t *testing.T) {
 	t.Parallel()
 	run := func(pid int, stays string) lock.Info { return lock.Info{PID: pid, Stays: stays} }

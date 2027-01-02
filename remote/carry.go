@@ -27,7 +27,7 @@ type Carry struct {
 	plan Plan
 	args []string
 	text string
-	sh   string
+	sh   []string
 }
 
 type Load struct {
@@ -99,7 +99,7 @@ func NewCarry(config, cwd string, args []string, approved func(root string) bool
 		return nil, "", err
 	}
 	plan.Host = "EC2"
-	return &Carry{plan: plan, args: args, text: text, sh: b.shell.String()}, "", nil
+	return &Carry{plan: plan, args: args, text: text, sh: b.shell}, "", nil
 }
 
 func coversModule(pattern, module string) bool {
@@ -116,7 +116,7 @@ func (c *Carry) Root() string { return c.plan.Root }
 
 func (c *Carry) Text() string { return c.text }
 
-func (c *Carry) Shell() string { return c.sh }
+func (c *Carry) Shell() []string { return c.sh }
 
 func (c *Carry) Load(ctx context.Context, dst, home string) (Load, error) {
 	job := Job{Args: c.args}
