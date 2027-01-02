@@ -1,0 +1,205 @@
+# Design: extensions
+
+This page says how a feature is added to rlock without a change to its core, and why it is built this way. The guide for someone who writes one is [extensions.md](../extensions.md).
+
+## What an extension is
+
+A folder with a manifest, and any of these parts:
+
+| Part | What it adds |
+|---|---|
+| Commands | `rlock <name> ...`, with their pages in `rlock help` |
+| Tools | tools of `rlock mcp` |
+| Settings | its own settings in the global `config.json` |
+| Background work | a program that runs for as long as the dashboard does |
+| Dashboard | pages and panels, and requests that only they can make |
+
+There are two kinds, with one manifest and one contract.
+
+| | Bundled | Third-party |
+|---|---|---|
+| Where it is | a package under `extensions/` in this module, compiled in | `extensions/<name>/` beside the global `config.json` |
+| Who wrote it | the maintainers, reviewed like the core | anyone. It is a program that runs as you |
+| Off | by default | by default |
+| Switched on by | `"extensions": {"<name>": true}` in the global config | the same |
+
+`go install github.com/pubhond/rlock@latest` gives a program with the bundled ones in it. The catalog is the first.
+
+## One switch, in one place
+
+```json
+{
+  "extensions": {
+    "catalog": true,
+    "hello": {"on": true, "greeting": "Good morning"}
+  }
+}
+```
+
+- Only the global `config.json` counts. `extensions` in a project's `.rlock.json` is ignored, like `features`.
+- A value is `true`, `false`, or the extension's settings with `"on"`. A setting that the manifest does not name is an error, so that a typing mistake shows.
+- `"features": {"catalog": true}` keeps working and means the same as `"extensions": {"catalog": true}`. When both are there, `extensions` wins.
+- rlock never installs, downloads or updates an extension. You put the folder there, and you name it in the config. A folder that is there but not named does nothing.
+
+An extension that is off costs nothing: its manifest is not read for a third-party one, none of its code runs, and it is not in `rlock help`, the MCP tools or the dashboard. Its command only says how to switch it on, as `rlock catalog list` does today. `rlock help all` shows the bundled ones, as it does now. `rlock extensions` lists what is installed and what is on.
+
+## The manifest
+
+`extension.json`, the same for both kinds. A bundled one embeds it.
+
+```json
+{
+  "name": "hello",
+  "api": 1,
+  "version": "0.1.0",
+  "about": "Greets, as an example",
+  "run": "hello.sh",
+  "commands": [
+    {"name": "hello", "group": "Examples", "short": "say hello", "usage": ["hello [-json] [name]"],
+     "text": ["Greets the name, or the world."], "examples": [{"command": "hello rlock", "does": "greet rlock"}]}
+  ],
+  "tools": [
+    {"name": "hello_say", "description": "Greets a name.", "read_only": true,
+     "input": {"type": "object", "properties": {"name": {"type": "string"}}}}
+  ],
+  "settings": [{"name": "greeting", "about": "the word before the name", "example": "\"Hi\""}],
+  "background": {"args": ["watch"]},
+  "dashboard": {
+    "views": [{"id": "hello", "label": "Hello"}],
+    "panels": [{"id": "last", "on": "now", "title": "Last greeting"}],
+    "script": "ui.js",
+    "style": "ui.css"
+  }
+}
+```
+
+- `name` is the folder's name: small letters, digits and dashes.
+- `api` is the number of the contract below. rlock accepts its own number and lower ones, and refuses a higher one with the version that is needed.
+- A field that rlock does not know is an error. A new field raises `api`, so an older rlock says "needs a newer rlock" and not something confusing.
+- A command or tool with the name of one of the core, or of an extension that loaded before it, stops the extension from loading. The core is never shadowed. Bundled ones load first, the rest by name.
+
+## The backend contract
+
+Four calls. An extension answers those that its manifest asks for.
+
+| Call | Gets | Gives back | Limit |
+|---|---|---|---|
+| `command <name> [args]` | the terminal | an exit code | none: you can stop it |
+| `tool <name>` | the arguments as JSON | a JSON value, or an error | 2 minutes, 1 MB |
+| `http` | one request as JSON: method, path, query, body | status and a JSON body | 10 seconds, 1 MB each way |
+| `background` | nothing | runs until it is told to stop | started again after a crash, with longer waits, at most 5 times an hour |
+
+**A bundled extension** is a Go value with these four as methods. The core keeps a list of `name → manifest and a function that makes the value`. The function is called the first time a call arrives, so nothing of an extension runs before that, and never when it is off. The core gives it a `Host`: the config, the flag parsing and help of the core, and what the dashboard already measures.
+
+**A third-party extension** is the program that `run` names. rlock starts it once for each call and it ends with the call:
+
+```
+<run> command hello -json rlock
+<run> tool hello_say          # arguments on standard input, the result on standard output
+<run> http                    # the request on standard input, the answer on standard output
+<run> background
+```
+
+It gets these variables:
+
+| Variable | What it is |
+|---|---|
+| `RLOCK_EXT_API` | the number of the contract that this rlock speaks |
+| `RLOCK_EXT_NAME` | its name |
+| `RLOCK_EXT_DIR` | its own folder, with the manifest |
+| `RLOCK_EXT_STATE` | a folder for what it keeps, `extensions/<name>` in rlock's state folder, made by rlock with mode `0700`. See [paths](paths.md#folders-of-extensions) |
+| `RLOCK_PATH_<NAME>` | each data folder that the config gives it, see [paths](paths.md#folders-of-extensions) |
+| `RLOCK_EXT_SETTINGS` | its settings from the config, as JSON |
+| `RLOCK_BIN` | the rlock that started it |
+
+What a third-party backend may ask of rlock is the command line: `"$RLOCK_BIN" status -json`, `"$RLOCK_BIN" run -- ...`. That is the interface that is already documented and kept stable. There is no second one to keep in step.
+
+Both kinds sit behind the same Go interface in the core: for a third-party one, an adapter turns each method into a process. So the core has one code path for commands, tools, requests and background work, and does not know which kind it talks to.
+
+### Why this way
+
+- **Go cannot load code from a folder** in a way that works everywhere. Its `plugin` package is Linux and macOS only, needs the exact compiler and dependencies of the host, and cannot unload. So code in the program has to be compiled in, and code in a folder has to be another program.
+- **One process for each call, not one that stays.** rlock has no daemon: most of what it does is one command that ends. A process for each call needs no handshake, no reconnect and no cleaning up, and a crash or a hang is one failed call. It costs a few milliseconds for each dashboard request, which a page that asks every few seconds does not notice.
+- **The same manifest for both**, so that the help, the tool list and the dashboard are built from data and never ask whether something is bundled.
+
+### Rejected
+
+| Idea | Why not |
+|---|---|
+| Go `plugin` | not portable, see above |
+| WebAssembly, or a script language inside rlock | needs a runtime that the standard library does not have |
+| A long-lived process that speaks JSON-RPC | state, restarts and half-open pipes, for a saving that nobody needs yet |
+| Any `rlock-<name>` on `PATH` becomes a command, like Git | then putting a file somewhere switches it on, without the user naming it, and it has no help, tools or page |
+| Extensions named in `.rlock.json` | a cloned project could then run a program of its choice |
+| A store, or `rlock extensions install <url>` | rlock would fetch and run code. You do that yourself, with Git |
+
+## What keeps a broken one from doing harm
+
+- A third-party call is a process in a group of its own. At its limit rlock stops the whole group and reports the call as failed. Output above the limit is cut and the call fails.
+- A call from the dashboard or MCP never holds the lock. Only `rlock run` does, and an extension that wants a turn calls it like anyone else.
+- A bundled extension's request handler runs behind a recover and the same time limit: a panic is one failed request.
+- A manifest that is wrong, or a program that is missing, switches that one extension off with one line on standard error, and in `rlock extensions`. Everything else works.
+- Background work runs under the dashboard, not under a job, and is stopped with it.
+
+What it does not do: a third-party extension is a program that runs as you, with your files and keys. rlock checks who may change it, not what it does. See [Trust](#trust).
+
+## The dashboard
+
+`GET /api/extensions` lists the extensions that are on and have a dashboard part. The page adds their views to the navigation and their panels to the named page. Nothing else about an extension is in the page until you open one.
+
+Requests of an extension go to `/api/ext/<name>/...` and nowhere else; the core calls `http` for each. The rules that the dashboard already has stay around them: only local host names, and no changing request from another origin.
+
+**Third-party: a frame that can reach nothing but its own backend.**
+
+- The view is `<iframe sandbox="allow-scripts">` of `/ext/<name>/frame`. That document is made by rlock: the extension's script and style are put inside it, with a small `rlock` object.
+- The answer carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:`. So the frame has an origin of its own even when someone opens its address directly, and it cannot load or send anything: no other website, no picture from one, no form, no window.
+- Because its origin is not the dashboard's, the browser does not let it read the dashboard's page or the answer of any `/api/...` request, and the dashboard refuses its changing requests as coming from another origin.
+- The one way out is a message to the page around it: `rlock.get(path)` and `rlock.post(path, body)`. The page knows which frame spoke from the window that sent the message, not from what the message claims, and passes it to `/api/ext/<that name>/<path>` only. A path with `..` is refused.
+- `rlock` also gives the settings, the colours of the dashboard as CSS variables, a call when the dashboard has new data, and it tells the page how tall the frame wants to be.
+
+So two extensions cannot see each other, and neither can make the core's requests, such as approving a download.
+
+**Bundled: in the page.** A bundled extension's script is loaded as a script of the page, the first time one of its views or panels is shown, and registers its views with `rlock.extend(name, {...})`. It can use what the page has (its elements, its data, its table and chart helpers). This is the same trust as the Go code beside it: it is in this repository and reviewed with the core.
+
+### Why two ways in the page
+
+A frame is the only thing in a browser that really separates scripts. But the catalog page uses the dashboard's own tables, filters and refresh, and a frame cannot share those: it would carry a copy of them. So code that is reviewed with the core runs in the page, and code that is not runs in a frame. The manifest and the `/api/ext/<name>/` requests are the same for both.
+
+### Rejected
+
+| Idea | Why not |
+|---|---|
+| Third-party scripts in the page, as Paseo does | one script could then approve downloads, read every project's commands and change what the page shows. Paseo's client is an app with a module allow-list; a web page has no such thing |
+| A frame that shares the origin (`allow-same-origin`) | it could reach into the page around it |
+| Letting the frame load its files by address | with an origin of its own it may not, and allowing that would open the way to other addresses too |
+| Letting an extension add its own routes anywhere | one prefix for each extension is what makes "only its own backend" checkable |
+
+## Trust
+
+- Bundled extensions are part of rlock.
+- A third-party extension is **trusted code**: as much as a shell script you run. rlock does not sandbox its backend. The frame limits its page, not its program.
+- rlock refuses one whose folder, manifest or program can be changed by someone else (owned by another user, or writable by group or others), or whose `run` leaves the folder. That is a check against a careless install, not against the extension.
+- Nothing in a project folder can add, enable or configure one. A job can still write into your config folder, as it can write anywhere you can: rlock does not separate a job from you, see [SECURITY.md](../../SECURITY.md).
+
+## What is not in version 1
+
+- **A place where runs may go** (`-target`). EC2 and RunPod take part in deciding where a run goes, bring the project there and bring results back. Whether that fits is judged after the catalog is an extension, see [EC2](#ec2).
+- Advice in the Claude Code hook.
+- A change to what `rlock run` does before or after a command.
+
+These are left out until something needs them, because each is a promise to keep.
+
+## EC2
+
+To be written when it is decided.
+
+## Build steps
+
+1. `ext`: manifest, rules, the switch in the config, `rlock extensions`.
+2. The bundled side: commands and help from manifests. Move the catalog's commands.
+3. Tools of `rlock mcp` from manifests. Move the catalog's.
+4. `/api/ext/<name>/` and `/api/extensions`. Move the catalog's requests and its page.
+5. The third-party side: the process adapter, the frame, background work, and `examples/extensions/hello` with its tests.
+6. Judge EC2.
+
+Each step leaves the tests passing, and every command, flag, exit code and file of today keeps working.
