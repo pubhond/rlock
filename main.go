@@ -613,6 +613,10 @@ func runCmd(args []string, worker *workerRun, detached *workerRun) (code int) {
 		moves.stays = whyHere(asked, name, *alone, *mustFinish, opts.Detach || detached != nil, job.managed != nil)
 		moves.need = needOnEC2(said, cores, coresBasis > 0, &job, match.UsesBrowser(display, rec.Steps))
 		job.moves, res.Leave = moves, moves.ask
+		if plan.Host != "" && *target == "auto" && !job.verdict.Light() && moves.beats(ctx, plan, name) {
+			fmt.Fprintf(os.Stderr, "[rlock] %s is busy and the EC2 worker has room, so this run waits here to go to EC2. Add -target pc if this command only works on the PC.\n", plan.Host)
+			plan.Host = ""
+		}
 	}
 	var away time.Duration
 	goChecks := onlyGoWork(cfg, display, cwd)
