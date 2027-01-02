@@ -1,6 +1,6 @@
 # Design: named paths, sharing and containment
 
-A design, not yet built. It says where projects, data and outputs are on each machine, so that jobs and agents share one copy and a job gets only what it should.
+Stage 1 is built: the names in `config.json`, the checks and `rlock paths`. [Named folders](../paths.md) describes it. The dashboard does not show the names yet. The rest is a plan. It says where projects, data and outputs are on each machine, so that jobs and agents share one copy and a job gets only what it should.
 
 ## What is there today
 
@@ -272,7 +272,7 @@ One name defined by an old setting and by `paths.data` with different folders on
 Each step leaves the tests passing.
 
 1. **Names and a view. Small, so it comes first.**
-   - `paths` in `match.Config`, read from the global config only, with `data.<name>.dir`, `write`, `projects`, `extensions`, `env`.
+   - `paths` in `match.Config`, read from the global config only, with `data.<name>.dir`, `write`, `projects`, `extensions`, `env` and `mount`.
    - One resolver that turns `paths.data`, `datasets_dir`, `downloads_dir`, `RLOCK_DATASETS` and `RLOCK_CACHE_*` into one list, with the source of each and the checks for names, `~/`, existence and differing doubles.
    - `OpenLibrary` and the default download folder ask the resolver. Their behaviour does not change.
    - `rlock paths [-json] [-pc]`, and the same list for the dashboard.
@@ -281,7 +281,7 @@ Each step leaves the tests passing.
 2. **Jobs use names.** `-paths`, `use_paths`, `RLOCK_PATH_<NAME>` and `env`, for plain processes and containers, here and on the PC. `none` and `shared` only. Mounts in `/paths/<name>`. The nesting rule.
 3. **Projects.** `paths.projects` and `paths.project_roots`, the check for two folders with one name, the worktree check, then `write: project` and `job` with folders made through a handle.
 4. **Extensions.** Handles for bundled ones, variables for third-party ones, `extensions` on an entry.
-5. **Comfort.** `{path:name}` in commands, `mount`, routing by names, registered names as keys in `remote.json`.
+5. **Comfort.** `{path:name}` in commands, routing by names, registered names as keys in `remote.json`.
 6. **Cloud workers.** `paths` in `ec2-adhoc.json`, `spot.json` and `runpod.json`.
 7. **Maybe.** `"one_writer": true` on an entry, so that jobs that use it take turns. Cleanup of old `job` folders.
 

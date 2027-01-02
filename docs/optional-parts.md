@@ -51,7 +51,29 @@ A target is set up by its file: `remote.json` with a `host` for the PC, `ec2.jso
 
 ## Folders
 
-Each machine names its own folders in its global `config.json`:
+Each machine names its own folders in its global `config.json`, under [`paths`](paths.md):
+
+```json
+{
+  "paths": {
+    "data": {
+      "downloads": {"dir": "~/Downloads/rlock"},
+      "datasets":  {"dir": "/mnt/data/datasets", "mount": "/mnt/data"}
+    }
+  }
+}
+```
+
+| Name | What it is |
+|---|---|
+| `downloads` | Where a download without `-to` goes, in a folder named after the project |
+| `datasets` | The [dataset library](downloads.md#dataset-library) of this machine |
+
+A `dir` is a full path or starts with `~/`, and has to exist: rlock does not make it, so that a drive that is not mounted does not have its files written elsewhere. That only works for a folder inside the drive, not for the mount point itself, which stays behind as an empty folder. So name the mount point with `mount`, and rlock also checks that something is mounted there. With `-pc`, the settings of the PC count.
+
+`rlock paths` lists every name of this machine with its folder, and says whether the folder is there. More names can be given, with who may write each. Jobs do not use them yet. See [named folders](paths.md).
+
+The older settings still work, and mean the same:
 
 ```json
 {"downloads_dir": "~/Downloads/rlock", "datasets_dir": "/mnt/data/datasets"}
@@ -59,10 +81,10 @@ Each machine names its own folders in its global `config.json`:
 
 | Setting | What it is |
 |---|---|
-| `downloads_dir` | Where a download without `-to` goes, in a folder named after the project |
-| `datasets_dir` | The [dataset library](downloads.md#dataset-library) of this machine. `RLOCK_DATASETS` under `*` in `worker.json` comes before it |
+| `downloads_dir` | The folder of the name `downloads` |
+| `datasets_dir` | The folder of the name `datasets`. `RLOCK_DATASETS` under `*` in `worker.json` comes before it |
 
-A folder is a full path or starts with `~/`, and has to exist: rlock does not make it, so that a drive that is not mounted does not have its files written elsewhere. That only works for a folder inside the drive, not for the mount point itself, which stays behind as an empty folder. With `-pc`, the settings of the PC count.
+When an old setting and `paths` name two different folders for one name, rlock uses neither and says which two differ.
 
 ---
 

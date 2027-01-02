@@ -9,6 +9,7 @@ Take out private data, such as keys, names of projects and folder paths, as you 
 ## What rlock does not protect against
 
 - rlock runs commands as the user who started them. It does not separate them from each other.
+- A folder that [`paths`](docs/paths.md) marks as read-only for jobs is read-only only inside a container, which mounts it that way. Today that is the dataset library in `/datasets`. A job that runs as a plain process is your user and can write every folder that you can. For such a job the setting is a convention.
 - The hook's question before a paid start reads the command that an agent types. A script, an alias or another program can start a machine without it.
 - Jobs on a second computer share one account and its caches. Only send code that you trust. An account that may use Docker has the rights of root.
 - Jobs on an EC2 worker also share one account with Docker rights. Every new worker installs its tools fresh, in folders that the account cannot write. Most are checked against a checksum in this repository. Playwright, Chrome, Edge, Ubuntu packages and the packages that Copier needs are not.
