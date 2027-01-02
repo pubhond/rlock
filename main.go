@@ -132,6 +132,8 @@ func dispatch(name string, args []string) int {
 		return mcpCmd(args)
 	case "extensions":
 		return extensionsCmd(args)
+	case "paths":
+		return pathsCmd(args)
 	}
 	set := loadExtensions(ext.Host{})
 	if l, ok := set.Command(name); ok {

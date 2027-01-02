@@ -596,6 +596,14 @@ func pages(s, mine setup) []page {
 			examples: []example{{"extensions", "show what is there"}},
 		},
 		{
+			name: "paths", group: "Set up", short: "list the folders of this machine that have a name", usage: []string{"paths " + pc + "[-json]"},
+			text: []string{
+				"It shows each name with its folder, who of the jobs may write it, the setting that names it, and whether the folder is there. The names come from \"paths\" in config.json and from the older settings: datasets_dir, downloads_dir, and RLOCK_DATASETS and RLOCK_CACHE_<name> in worker.json.",
+				"A state other than ok says what is wrong: missing, not mounted, or the setting that has to change. Jobs do not get these names yet. docs/paths.md has the settings.",
+			},
+			examples: []example{{"paths", "show the names of this machine"}, {"paths -json", "the same for a script"}},
+		},
+		{
 			name: "init", group: "Set up", short: "write a .rlock.json for a project", usage: []string{"init [-f] [dir]"},
 			text:     []string{"It fills in the name of the project, and the targets of its Makefile that look like tests. The file is optional: without it, rlock knows the usual test and build commands. rlock help config lists what else can go in it."},
 			examples: []example{{"init", "write .rlock.json in this folder"}},

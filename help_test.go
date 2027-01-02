@@ -59,6 +59,7 @@ func TestHelpOfEachCommand(t *testing.T) {
 		"images":          {flags: []string{"json", "pc"}},
 		"download":        {flags: []string{"about", "dataset", "licence", "list", "parallel", "pc", "rate", "sha256", "to"}},
 		"datasets":        {flags: []string{"json", "pc"}},
+		"paths":           {flags: []string{"json", "pc"}},
 		"catalog":         {asks: []string{"help"}},
 		"catalog request": {flags: []string{"about", "host", "json", "kind", "licence", "name", "provider", "sha256", "unpack"}},
 		"catalog status":  {flags: []string{"host", "json"}},

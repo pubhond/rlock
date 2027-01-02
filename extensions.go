@@ -19,7 +19,7 @@ import (
 // coreCommands are the first words that rlock itself answers to. No extension may take one.
 var coreCommands = []string{
 	"help", "run", "local-worker", "ec2", "runpod", "worker", "status", "history", "draw", "logs", joblog.RelayCommand, "dashboard", "service", "init",
-	"cleanup", "temperature", "hook", "job", "targets", "gpu", "images", "download", "datasets", "mcp", "extensions",
+	"cleanup", "temperature", "hook", "job", "targets", "gpu", "images", "download", "datasets", "mcp", "extensions", "paths",
 }
 
 // loadExtensions finds the extensions of this machine. Only the global config
