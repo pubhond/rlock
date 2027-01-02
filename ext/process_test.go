@@ -224,3 +224,65 @@ func TestBackgroundThatEnds(t *testing.T) {
 		t.Errorf("Background = %v", err)
 	}
 }
+
+// gone tells whether the loop that writes mark has ended.
+func gone(mark string) bool {
+	time.Sleep(200 * time.Millisecond)
+	os.Remove(mark)
+	time.Sleep(300 * time.Millisecond)
+	_, err := os.Stat(mark)
+	return err != nil
+}
+
+const stubborn = `(trap "" TERM; while :; do date > "$RLOCK_EXT_STATE/child"; sleep 0.05; done) &`
+
+// A program that answers and leaves something running: the answer counts, it
+// comes at once, and what was left is stopped.
+func TestAnswerWithSomethingLeftRunning(t *testing.T) {
+	l := installed(t, `{"extensions":{"hello":true}}`, stubborn+` echo '{"ok":true}'`)
+	began := time.Now()
+	got, err := l.Ext().Tool(t.Context(), "hello_say", nil)
+	if err != nil || string(got.(json.RawMessage)) != "{\"ok\":true}\n" {
+		t.Fatalf("Tool = %s, %v", got, err)
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the answer took %s", took)
+	}
+	if !gone(filepath.Join(ext.StateDir("hello"), "child")) {
+		t.Error("what the program started still runs")
+	}
+}
+
+// Background work that started something that does not listen is stopped all the same.
+func TestBackgroundLeavesNothingBehind(t *testing.T) {
+	l := installed(t, `{"extensions":{"hello":true}}`, stubborn+` wait`)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- l.Ext().Background(ctx) }()
+	mark := filepath.Join(ext.StateDir("hello"), "child")
+	for began := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(mark); err == nil {
+			break
+		}
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("the background work did not start")
+		}
+	}
+	stop()
+	<-done
+	if !gone(mark) {
+		t.Error("what the program started still runs")
+	}
+}
+
+// Whoever stops rlock stops the command of an extension: the signal is passed on.
+func TestCommandGetsTheSignalOfRlock(t *testing.T) {
+	l := installed(t, `{"extensions":{"hello":true}}`, `sleep 20 & trap 'kill $!; exit 7' TERM; kill -TERM $PPID; wait`)
+	began := time.Now()
+	if code := l.Ext().Command(t.Context(), []string{"hello"}); code != 7 {
+		t.Errorf("exit code = %d", code)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("it took %s", took)
+	}
+}

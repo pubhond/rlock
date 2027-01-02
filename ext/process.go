@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,13 +78,31 @@ func apart(cmd *exec.Cmd, sig syscall.Signal) {
 }
 
 // Command gives the program the terminal. It stays in the group of rlock, so
-// that Ctrl-C reaches it.
+// that Ctrl-C reaches it. A signal that only rlock gets is passed on, so that
+// whoever stops rlock stops the program.
 func (p process) Command(ctx context.Context, args []string) int {
 	cwd, _ := os.Getwd()
 	cmd, err := p.command(context.WithoutCancel(ctx), cwd, append([]string{"command"}, args...)...)
 	if err == nil {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		err = cmd.Run()
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP)
+		defer signal.Stop(signals)
+		if err = cmd.Start(); err == nil {
+			done := make(chan struct{})
+			go func() {
+				for {
+					select {
+					case s := <-signals:
+						cmd.Process.Signal(s)
+					case <-done:
+						return
+					}
+				}
+			}()
+			err = cmd.Wait()
+			close(done)
+		}
 	}
 	var exit *exec.ExitError
 	switch {
@@ -109,8 +130,8 @@ func (p process) ask(ctx context.Context, in []byte, args ...string) ([]byte, er
 	out, said := capped{limit: answerLimit}, capped{limit: errorLimit}
 	// One that prints too much is stopped at once, and not when its time is up.
 	out.stop = func() { cmd.Cancel() }
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in), &out, &said
-	err = cmd.Run()
+	cmd.Stdin = bytes.NewReader(in)
+	err = run(cmd, &out, &said)
 	switch {
 	case out.over:
 		return nil, fmt.Errorf("the extension %s printed more than %d bytes", p.l.Name, answerLimit)
@@ -120,6 +141,69 @@ func (p process) ask(ctx context.Context, in []byte, args ...string) ([]byte, er
 		return nil, fmt.Errorf("the extension %s failed: %s", p.l.Name, cmpOr(said.text(), err.Error()))
 	}
 	return out.kept.Bytes(), nil
+}
+
+// run starts a program that is in a group of its own, waits for it, and then
+// ends what is left of the group. The pipes are made here: those of exec would
+// wait for anything that the program started and that still holds them.
+func run(cmd *exec.Cmd, out, said *capped) error {
+	var ours []*os.File
+	var ends []func()
+	finish := func() {
+		for _, w := range ours {
+			w.Close()
+		}
+		ours = nil
+		for _, end := range ends {
+			end()
+		}
+		ends = nil
+	}
+	defer finish()
+	pipe := func(to *capped) (*os.File, error) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		done := make(chan struct{})
+		go func() {
+			io.Copy(to, r)
+			close(done)
+		}()
+		ours = append(ours, w)
+		ends = append(ends, func() {
+			// Something that left the group may still hold the pipe. It is not waited for.
+			select {
+			case <-done:
+			case <-time.After(stopGrace):
+			}
+			r.Close()
+			<-done
+		})
+		return w, nil
+	}
+	if out != nil {
+		w, err := pipe(out)
+		if err != nil {
+			return err
+		}
+		cmd.Stdout = w
+	}
+	if said != nil {
+		w, err := pipe(said)
+		if err != nil {
+			return err
+		}
+		cmd.Stderr = w
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	err := cmd.Wait()
+	// Whatever the program started in its group ends with it.
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	finish()
+	return err
 }
 
 func cmpOr(a, b string) string {
@@ -212,8 +296,13 @@ func (p process) Background(ctx context.Context) error {
 	// A dashboard that is killed cannot stop it, so the system does where it can.
 	endWithParent(cmd.SysProcAttr)
 	said := capped{limit: errorLimit}
-	cmd.Stderr = &said
-	err = cmd.Run()
+	// Linux ends the program with the thread that started it, so that thread is kept for it.
+	ended := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		ended <- run(cmd, nil, &said)
+	}()
+	err = <-ended
 	if ctx.Err() != nil {
 		return nil
 	}

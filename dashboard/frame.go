@@ -102,12 +102,10 @@ func (s Server) extensionFrame(host ext.Host) http.HandlerFunc {
 			http.Error(w, "the files of the extension could not be read", http.StatusInternalServerError)
 			return
 		}
-		settings := l.Settings
-		if settings == nil {
-			settings = map[string]json.RawMessage{}
-		}
+		// The settings are not given to the page: they may hold a key, and any program
+		// on this machine can ask for this document. The backend has them.
 		// json.Marshal writes < and > as escapes, so this cannot end the script.
-		frame, err := json.Marshal(map[string]any{"name": l.Name, "kind": kind, "id": id, "settings": settings})
+		frame, err := json.Marshal(map[string]any{"name": l.Name, "kind": kind, "id": id})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

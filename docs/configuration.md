@@ -90,7 +90,7 @@ See [several runs at once](parallel.md). `share_worktrees`, `fair` and `hold_mem
   - **`paths.data.<name>.dir`** (folder, needed): a full path, or one that starts with `~/`. The folder has to exist, and rlock never makes it. Example: `"/mnt/data/weights"`
   - **`paths.data.<name>.write`** (`none`, `shared`, `project` or `job`, default `none`): who of the jobs may write the folder. `none` is nobody. `shared` is every job. `project` gives each project a folder of its own in it. `job` gives each job one. `datasets` has to be `none`. `downloads` has to be `project`, which is also its default.
   - **`paths.data.<name>.projects`** (list of project names, default all): the projects that may use the folder. Example: `["app"]`
-  - **`paths.data.<name>.extensions`** (list of names of extensions, default none): the extensions that get the folder. Example: `["example"]`
+  - **`paths.data.<name>.extensions`** (list of names of extensions, default none): the extensions that get the folder. It is read and checked, but not used yet. Example: `["example"]`
   - **`paths.data.<name>.env`** (name of a variable, default none): a variable that jobs will get with the path. It cannot start with `RLOCK_`. Example: `"HF_HOME"`
   - **`paths.data.<name>.mount`** (folder, default none): a folder that has to be a mount point, with `dir` in it or the same. While nothing is mounted there, the name counts as not mounted. Example: `"/mnt/data"`
   - **`paths.projects`** (names with folders): gives the checkout in a folder a project name of your choice. rlock reads and checks it. Nothing uses it yet. Example: `{"shop": "~/clients/acme/shop"}`

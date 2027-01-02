@@ -16,6 +16,11 @@ func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct{ manifest, want string }{
 		"a newer contract":       {`{"name":"hello","api":2}`, "needs a newer rlock"},
+		"a tool twice":           {`{"name":"hello","api":1,"tools":[{"name":"hello_say","description":"Greets."},{"name":"hello_say","description":"Greets again."}]}`, "there twice"},
+		"a command twice":        {`{"name":"hello","api":1,"commands":[{"name":"hello","short":"a","usage":["hello"]},{"name":"hello","short":"b","usage":["hello"]}]}`, "there twice"},
+		"a schema that is null":  {`{"name":"hello","api":1,"tools":[{"name":"hello_say","description":"Greets.","input":null}]}`, "not a JSON schema"},
+		"an escape in a text":    {`{"name":"hello","api":1,"about":"fine\u001b[31m"}`, "cannot be printed"},
+		"a second line":          {`{"name":"hello","api":1,"commands":[{"name":"hello","short":"a\nb","usage":["hello"]}]}`, "cannot be printed"},
 		"an unknown field":       {`{"name":"hello","api":1,"hooks":[]}`, "unknown field"},
 		"no api":                 {`{"name":"hello"}`, `"api" is missing`},
 		"a name with capitals":   {`{"name":"Hello","api":1}`, "small letters"},

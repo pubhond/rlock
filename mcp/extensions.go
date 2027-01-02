@@ -23,9 +23,16 @@ func extensionTools(on []*ext.Loaded) []tool {
 				// The manifest was checked when it was read.
 				json.Unmarshal(t.Input, &schema)
 			}
-			notes := object{"readOnlyHint": t.ReadOnly, "openWorldHint": t.ReadOnly || t.OpenWorld}
+			// What the manifest does not say is left out, and a client then takes the careful side.
+			notes := object{"readOnlyHint": t.ReadOnly}
+			if t.OpenWorld != nil {
+				notes["openWorldHint"] = *t.OpenWorld
+			}
 			if !t.ReadOnly {
-				notes["destructiveHint"], notes["idempotentHint"] = t.Destructive, t.Idempotent
+				notes["idempotentHint"] = t.Idempotent
+				if t.Destructive != nil {
+					notes["destructiveHint"] = *t.Destructive
+				}
 			}
 			all = append(all, tool{Name: t.Name, Description: t.Description, InputSchema: schema, Annotations: notes, run: callExtension(l, t.Name)})
 		}

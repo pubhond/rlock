@@ -66,6 +66,9 @@ type Entry struct {
 	State      string   `json:"state"`
 
 	problem error
+	// cache is set for RLOCK_CACHE_<name>. Such a folder never has a fixed role,
+	// whatever its name: a cache called downloads is not where downloads go.
+	cache bool
 }
 
 // Err says why the folder cannot be used, in the words of the setting.
@@ -98,7 +101,7 @@ func (m Machine) Entries() []Entry {
 	var all []Entry
 	for _, name := range slices.Sorted(maps.Keys(m.Paths.Data)) {
 		e := m.named(name, m.Paths.Data[name])
-		same := func(o Entry) bool { return o.Name == name }
+		same := func(o Entry) bool { return o.Name == name && !o.role() }
 		if e.problem == nil {
 			e = joined(e, slices.Collect(filtered(old, same)))
 		}
@@ -112,9 +115,15 @@ func (m Machine) Entries() []Entry {
 	return all
 }
 
+// role tells whether a cache has the name of a fixed role, which it does not get.
+func (e Entry) role() bool {
+	_, isFixed := fixed[e.Name]
+	return e.cache && isFixed
+}
+
 // Find gives the entry of a name with a fixed role.
 func Find(all []Entry, name string) (Entry, bool) {
-	i := slices.IndexFunc(all, func(e Entry) bool { return e.Name == name })
+	i := slices.IndexFunc(all, func(e Entry) bool { return e.Name == name && !e.role() })
 	if i < 0 {
 		return Entry{}, false
 	}
@@ -218,7 +227,7 @@ func (m Machine) caches() []Entry {
 			if !isCache || value == "" || !validCache.MatchString(name) {
 				continue
 			}
-			e := Entry{Name: name, Write: WriteShared, Source: key}
+			e := Entry{Name: name, Write: WriteShared, Source: key, cache: true}
 			e.Folder, e.problem = m.folder(key, value)
 			at := slices.IndexFunc(all, func(o Entry) bool { return o.Name == name && o.Folder == e.Folder })
 			if at < 0 {

@@ -27,7 +27,7 @@ A name is small letters, digits, `_` and `-`, at most 32, and starts with a lett
 | `dir` | A full path, or one that starts with `~/`. It has to exist. rlock never makes it | needed |
 | `write` | Who of the jobs may write: `none`, `shared`, `project` or `job` | `none` |
 | `projects` | Names of the projects that may use it | all |
-| `extensions` | Names of the extensions that get the folder | none |
+| `extensions` | Names of the extensions that get the folder. Read and checked, but not used yet | none |
 | `env` | A variable that jobs will get with the path | none |
 | `mount` | A folder that has to be a mount point. `dir` is in it, or the same | none |
 

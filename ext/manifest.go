@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // API is the number of the contract that this rlock speaks.
@@ -64,9 +65,10 @@ type Tool struct {
 	Description string          `json:"description"`
 	Input       json.RawMessage `json:"input,omitempty"`
 	ReadOnly    bool            `json:"read_only,omitempty"`
-	Destructive bool            `json:"destructive,omitempty"`
 	Idempotent  bool            `json:"idempotent,omitempty"`
-	OpenWorld   bool            `json:"open_world,omitempty"`
+	// Not said means yes for these two: an agent's program then asks before it calls the tool.
+	Destructive *bool `json:"destructive,omitempty"`
+	OpenWorld   *bool `json:"open_world,omitempty"`
 }
 
 type Setting struct {
@@ -128,7 +130,39 @@ func Parse(data []byte) (Manifest, error) {
 	if err := d.Decode(&m); err != nil {
 		return Manifest{}, err
 	}
+	var all any
+	if err := json.Unmarshal(data, &all); err != nil {
+		return Manifest{}, err
+	}
+	if text, bad := unprintable(all); bad {
+		return Manifest{}, fmt.Errorf("the text %q has a character that cannot be printed", text)
+	}
 	return m, m.check()
+}
+
+// unprintable finds a text with a control character. Such a text could write
+// over what rlock prints in a terminal.
+func unprintable(v any) (string, bool) {
+	switch v := v.(type) {
+	case string:
+		return v, strings.ContainsFunc(v, unicode.IsControl)
+	case []any:
+		for _, e := range v {
+			if text, bad := unprintable(e); bad {
+				return text, true
+			}
+		}
+	case map[string]any:
+		for k, e := range v {
+			if strings.ContainsFunc(k, unicode.IsControl) {
+				return k, true
+			}
+			if text, bad := unprintable(e); bad {
+				return text, true
+			}
+		}
+	}
+	return "", false
 }
 
 func (m Manifest) check() error {
@@ -140,7 +174,12 @@ func (m Manifest) check() error {
 	case m.Run != "" && !inside(m.Run):
 		return fmt.Errorf("run %q has to be a file inside the folder of the extension", m.Run)
 	}
+	named := map[string]bool{}
 	for _, c := range m.Commands {
+		if named[c.Name] {
+			return fmt.Errorf("command %q is there twice", c.Name)
+		}
+		named[c.Name] = true
 		words := strings.Split(c.Name, " ")
 		for _, w := range words {
 			if !validWord.MatchString(w) {
@@ -155,12 +194,20 @@ func (m Manifest) check() error {
 		if !validTool.MatchString(t.Name) || t.Description == "" {
 			return fmt.Errorf("tool %q needs a name of small letters, digits and underscores, and a description", t.Name)
 		}
+		if named["tool "+t.Name] {
+			return fmt.Errorf("tool %q is there twice", t.Name)
+		}
+		named["tool "+t.Name] = true
 		var schema map[string]any
-		if len(t.Input) > 0 && json.Unmarshal(t.Input, &schema) != nil {
+		if len(t.Input) > 0 && (json.Unmarshal(t.Input, &schema) != nil || schema == nil) {
 			return fmt.Errorf("input of tool %q is not a JSON schema", t.Name)
 		}
 	}
 	for _, s := range m.Settings {
+		if named["setting "+s.Name] {
+			return fmt.Errorf("setting %q is there twice", s.Name)
+		}
+		named["setting "+s.Name] = true
 		if !validTool.MatchString(s.Name) || s.Name == "on" || s.About == "" {
 			return fmt.Errorf("setting %q needs a name of small letters, digits and underscores other than on, and about", s.Name)
 		}

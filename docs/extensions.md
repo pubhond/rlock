@@ -35,7 +35,7 @@ cp -r examples/extensions/hello ~/.config/rlock/extensions/
 
 **A third-party extension is a program that runs as you**, with your files, your keys and the network. rlock does not sandbox it. Install one as you would install a shell script.
 
-rlock refuses an extension when someone else could change it: every folder from `extensions` down to the program must be yours (or root's) and not writable by group or others, and none of them may be a link. This guards against a careless install, not against the extension.
+rlock refuses an extension when someone else could change its manifest or a file that the manifest names: they and every folder from `extensions` down to them must be yours (or root's) and not writable by group or others, and none of them may be a link. rlock does not look at other files in the folder, so keep those closed to others yourself. This guards against a careless install, not against the extension.
 
 ## Write one
 
@@ -68,7 +68,8 @@ rlock refuses an extension when someone else could change it: every folder from 
 - `api` is the number of the contract, `1` now. rlock refuses a higher one and says that it needs a newer rlock.
 - `run` is the program, inside the folder.
 - A command or a tool may not have the name of one that rlock or another extension has. Such an extension is left out, and `rlock extensions` says why.
-- A tool says whether it is `read_only`, `destructive`, `idempotent` or `open_world`, so that an agent's program can ask before it calls one.
+- A tool says whether it is `read_only`, `destructive`, `idempotent` or `open_world`, so that an agent's program can ask before it calls one. `destructive` and `open_world` count as yes until the manifest says `false`.
+- Texts have no control characters, and no name is there twice.
 - A field that rlock does not know is an error, so a typing mistake does not pass in silence.
 
 `rlock help`, `rlock hello -h` and the list of tools come from the manifest. The program is not started for them.
@@ -85,7 +86,9 @@ rlock starts the program once for each call and stops it at the limit. The first
 | Background work | `<run> background [args]` | | | runs while the dashboard does |
 
 - A tool or request that fails exits with another code than 0. What it wrote to standard error (the first 2 KB) is the message.
-- Background work is started by `rlock dashboard` and stopped with it. When it ends by itself it is started again, each time later, and not more than 5 times an hour.
+- Background work is started by `rlock dashboard` and stopped with it. When its settings, the manifest or the program change, it is stopped and started anew within half a minute. When it ends by itself it is started again, each time later, and not more than 5 times an hour.
+- When a call ends, rlock stops what the program left running in its process group. Do not leave work behind a call; use background work for that.
+- At most 4 requests of one extension's page run at once. More get the answer 429.
 - A command runs in the folder where `rlock` was called. The other calls run in the state folder.
 - No call holds the lock. A program that wants a turn runs `"$RLOCK_BIN" run -- ...` like anyone else.
 
@@ -109,20 +112,21 @@ show();
 | `rlock.post(path, body)` | the same with POST and a JSON body |
 | `rlock.onRefresh(f)` | calls `f` every few seconds while the dashboard is in view |
 | `rlock.kind`, `rlock.id` | `"view"` or `"panel"`, and which one |
-| `rlock.settings` | the settings from `config.json` |
 
 What the frame can and cannot do:
 
 - It cannot fetch anything, load a script, a style or a picture by address, send a form or open a window. Everything is in the one script and the one style; pictures are `data:` addresses.
 - It cannot see the dashboard around it or another extension, and it cannot make requests of rlock itself. `rlock.get` and `rlock.post` reach the `http` call of its own extension only.
 - The script is put into the frame's document. rlock writes `</` in it as `<\/`, which means the same inside a string; do not use it anywhere else.
-- **A GET must not change anything.** Use POST for that. A page that is open in the same browser may be able to make a browser send a request; rlock refuses those that do not come from its own page, and a GET that only reads is harmless even if one got through.
+- The settings are not in the frame, because they may hold a key. Let the `http` call give the page what it needs of them.
+- **A GET must not change anything.** Use POST for that. rlock refuses requests that a browser sends from another website, and a GET that only reads is harmless even if one got through.
+- **Any program on this machine can make the requests of your page.** The dashboard has no login, and rlock cannot tell such a program from its page. So the `http` call must not hand out a secret, and must check what it is sent. A path is words of letters, digits, `_` and `-` with `/` between them; rlock refuses anything else.
 
 The frame protects the dashboard and other extensions from the page of an extension. It does not keep anything from the extension's author: the program behind it has the network.
 
 ## What a broken one can do
 
-A manifest that is wrong, or a program that is missing, leaves that one extension out, with one line on standard error. A call that hangs is stopped at its limit with everything it started, and is one failed call. None of them holds the lock, so a waiting or running job is not affected, and the dashboard goes on.
+A manifest that is wrong, or a program that is missing, leaves that one extension out, with one line on standard error. A call that hangs is stopped at its limit together with its process group, and is one failed call. None of them holds the lock, so a waiting or running job is not affected, and the dashboard goes on.
 
 The reasons for all of this are in the [design](design/extensions.md).
 

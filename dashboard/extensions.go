@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"sync"
 	"time"
 
 	"github.com/pubhond/rlock/ext"
@@ -69,6 +71,15 @@ func (s Server) extensionScript(host ext.Host) http.HandlerFunc {
 	}
 }
 
+var (
+	extensionPath = regexp.MustCompile(`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`)
+	// asking holds, for each third-party extension, the requests that run now.
+	asking sync.Map
+)
+
+// extensionAtOnce is how many requests of one third-party extension run at once.
+const extensionAtOnce = 4
+
 // extensionRequest passes a request of /api/ext/<name>/ to that extension and
 // to no other. One that hangs or fails is one failed request.
 func (s Server) extensionRequest(host ext.Host) http.HandlerFunc {
@@ -88,6 +99,22 @@ func (s Server) extensionRequest(host ext.Host) http.HandlerFunc {
 		if !ok || l.Dashboard == nil {
 			http.NotFound(w, r)
 			return
+		}
+		// The same rule as in the page, for whoever asks without it.
+		if !extensionPath.MatchString(r.PathValue("path")) {
+			http.Error(w, "a path is words of letters, digits, _ and - with / between them", http.StatusNotFound)
+			return
+		}
+		if !l.Bundled() {
+			// Every request starts a program, so only a few run at once.
+			room, _ := asking.LoadOrStore(l.Name, make(chan struct{}, extensionAtOnce))
+			select {
+			case room.(chan struct{}) <- struct{}{}:
+				defer func() { <-room.(chan struct{}) }()
+			default:
+				http.Error(w, fmt.Sprintf("the extension %s is busy with %d requests", l.Name, extensionAtOnce), http.StatusTooManyRequests)
+				return
+			}
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, extensionBody))
 		if err != nil {

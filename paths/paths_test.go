@@ -248,3 +248,30 @@ func TestCheck(t *testing.T) {
 		})
 	}
 }
+
+// A cache may be called downloads or datasets, as before. It is a cache, and
+// not the folder that rlock itself uses under that name.
+func TestCacheWithTheNameOfARole(t *testing.T) {
+	m := machine(t, `{}`, `{"app":{"RLOCK_CACHE_downloads":"~/cache/dl","RLOCK_CACHE_datasets":"~/cache/sets"}}`)
+	all := m.Entries()
+	if len(all) != 2 {
+		t.Fatalf("entries = %+v", all)
+	}
+	for _, name := range []string{Downloads, Datasets} {
+		if e, found := Find(all, name); found {
+			t.Errorf("%s is %+v, and only a cache says so", name, e)
+		}
+	}
+
+	m = machine(t, `{"downloads_dir":"~/dl","paths":{"data":{"datasets":{"dir":"~/sets"}}}}`, `{"app":{"RLOCK_CACHE_downloads":"~/cache/dl","RLOCK_CACHE_datasets":"~/cache/sets"}}`)
+	all = m.Entries()
+	for name, want := range map[string]string{Downloads: "dl", Datasets: "sets"} {
+		e, found := Find(all, name)
+		if !found || e.Folder != filepath.Join(m.Home, want) || e.Err() != nil && e.State != Missing {
+			t.Errorf("%s = %+v, %v", name, e, e.Err())
+		}
+	}
+	if len(all) != 4 {
+		t.Errorf("entries = %+v", all)
+	}
+}

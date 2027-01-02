@@ -273,6 +273,7 @@
         "additionalProperties": false
       },
       "idempotent": true,
+      "destructive": false,
       "open_world": true
     },
     {
@@ -292,7 +293,8 @@
         },
         "additionalProperties": false
       },
-      "read_only": true
+      "read_only": true,
+      "open_world": true
     },
     {
       "name": "cancel_data",
@@ -315,6 +317,7 @@
         ]
       },
       "idempotent": true,
+      "destructive": false,
       "open_world": true
     },
     {
@@ -338,6 +341,7 @@
         ]
       },
       "idempotent": true,
+      "destructive": false,
       "open_world": true
     }
   ],

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -206,5 +208,55 @@ func TestExtensionOffOnTheDashboard(t *testing.T) {
 		if rec := ask(h, "GET", path, ""); rec.Code != 404 {
 			t.Errorf("GET %s = %d, want 404", path, rec.Code)
 		}
+	}
+}
+
+// The server checks a path as the page does, for whoever asks without the page.
+func TestPathOfAnExtensionRequest(t *testing.T) {
+	h := withHello(t, `{"extensions":{"hello":true}}`)
+	for _, path := range []string{"..%2f..%2fstatus", "last%3Fq=1", "a%20b", "last%2f", "last.json", "%2e%2e"} {
+		req := httptest.NewRequest("GET", "http://127.0.0.1:7373/api/ext/hello/"+path, nil)
+		req.Header.Set(dashboard.PageHeader, "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+}
+
+// The settings may hold a key, and the document of a frame is there for any
+// program on this machine. So they are not in it.
+func TestFrameHasNoSettings(t *testing.T) {
+	h := withHello(t, `{"extensions":{"hello":{"on":true,"greeting":"kept-apart"}}}`)
+	rec := ask(h, "GET", "/ext/hello/frame?view=hello", "", dashboard.PageHeader, "")
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "kept-apart") {
+		t.Errorf("%d, and the settings are in the frame: %v", rec.Code, strings.Contains(rec.Body.String(), "kept-apart"))
+	}
+}
+
+// A third-party extension does not get more than a few requests at once: each is a program.
+func TestExtensionIsBusy(t *testing.T) {
+	globalConfig, folder := exttest.Install(t, "../examples/extensions/hello", `{"extensions":{"hello":true}}`)
+	if err := os.WriteFile(filepath.Join(folder, "hello.sh"), []byte("#!/bin/sh\nsleep 0.5\necho '{\"status\":200,\"body\":1}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := dashboard.Server{LockRoot: t.TempDir(), GlobalConfig: globalConfig, Extensions: func(host ext.Host) *ext.Set {
+		cfg, _ := match.Load(globalConfig, "")
+		return ext.Load(cfg, globalConfig, nil, host, ext.Taken{})
+	}}.Handler()
+	codes := make(chan int, 8)
+	for range 8 {
+		go func() { codes <- ask(h, "GET", "/api/ext/hello/last", "").Code }()
+	}
+	count := map[int]int{}
+	for range 8 {
+		count[<-codes]++
+	}
+	if count[200] != 4 || count[http.StatusTooManyRequests] != 4 {
+		t.Errorf("answers = %v, want 4 that ran and 4 that were refused", count)
+	}
+	if rec := ask(h, "GET", "/api/ext/hello/last", ""); rec.Code != 200 {
+		t.Errorf("afterwards: %d %s", rec.Code, rec.Body)
 	}
 }

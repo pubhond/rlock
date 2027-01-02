@@ -19,7 +19,9 @@
       "name": "hello_say",
       "description": "Greets a name and remembers it. Returns the greeting.",
       "input": {"type": "object", "properties": {"name": {"type": "string", "description": "Whom to greet"}}, "additionalProperties": false},
-      "idempotent": true
+      "idempotent": true,
+      "destructive": false,
+      "open_world": false
     }
   ],
   "settings": [
