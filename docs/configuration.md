@@ -83,8 +83,18 @@ See [several runs at once](parallel.md). `share_worktrees`, `fair` and `hold_mem
   - **`features.downloads`**: `rlock download`, which lets downloads take turns.
   - **`features.datasets`**: `rlock datasets`, one library of public data for all projects.
   - **`features.catalog`**: the older way to write `"extensions": {"catalog": true}`, which still works. `extensions` wins when both are there.
-- **`downloads_dir`** (folder, default none): where downloads without `-to` go, in a folder named after the project. The folder has to exist. Example: `"~/Downloads/rlock"`
-- **`datasets_dir`** (folder, default none): the dataset library of this machine. The folder has to exist. Example: `"/mnt/data/datasets"`
+- **`downloads_dir`** (folder, default none): where downloads without `-to` go, in a folder named after the project. The folder has to exist. The same as `paths.data.downloads.dir`. Example: `"~/Downloads/rlock"`
+- **`datasets_dir`** (folder, default none): the dataset library of this machine. The folder has to exist. The same as `paths.data.datasets.dir`. Example: `"/mnt/data/datasets"`
+- **`paths`** (names of folders): the folders of this machine that have a name, so that all settings of a folder are in one place. A project's `.rlock.json` cannot set it. `rlock paths` lists the names, and [named folders](paths.md) explains them. Jobs do not get the names yet. Example: `{"data": {"weights": {"dir": "/mnt/data/weights"}}}`
+  - **`paths.data`** (names with settings): one entry for each folder with data. A name is small letters, digits, `_` and `-`, at most 32, and starts with a letter or digit. `datasets` is the dataset library and `downloads` is where downloads without `-to` go.
+  - **`paths.data.<name>.dir`** (folder, needed): a full path, or one that starts with `~/`. The folder has to exist, and rlock never makes it. Example: `"/mnt/data/weights"`
+  - **`paths.data.<name>.write`** (`none`, `shared`, `project` or `job`, default `none`): who of the jobs may write the folder. `none` is nobody. `shared` is every job. `project` gives each project a folder of its own in it. `job` gives each job one. `datasets` has to be `none`. `downloads` has to be `project`, which is also its default.
+  - **`paths.data.<name>.projects`** (list of project names, default all): the projects that may use the folder. Example: `["app"]`
+  - **`paths.data.<name>.extensions`** (list of names of extensions, default none): the extensions that get the folder. Example: `["example"]`
+  - **`paths.data.<name>.env`** (name of a variable, default none): a variable that jobs will get with the path. It cannot start with `RLOCK_`. Example: `"HF_HOME"`
+  - **`paths.data.<name>.mount`** (folder, default none): a folder that has to be a mount point, with `dir` in it or the same. While nothing is mounted there, the name counts as not mounted. Example: `"/mnt/data"`
+  - **`paths.projects`** (names with folders): gives the checkout in a folder a project name of your choice. rlock reads and checks it. Nothing uses it yet. Example: `{"shop": "~/clients/acme/shop"}`
+  - **`paths.project_roots`** (list of patterns): folders that hold checkouts. Each `*` stands for one folder level. rlock reads and checks it. Nothing uses it yet. Example: `["~/work/*"]`
 - **`catalog_parallel`** (number, default `2`, at most 8): how many requests of the [catalog](catalog.md) download at once on this machine. Example: `1`
 - **`catalog_budget`** (size, default no limit): the size that the dataset library may reach through requests. `k`, `m`, `g` and `t` are thousands, millions and so on. Example: `"100g"`
 - **`catalog_approve_over`** (size, default off): larger requests, and those of an unknown size, wait until you approve them. Example: `"20g"`

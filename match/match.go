@@ -91,6 +91,7 @@ type Config struct {
 	DashboardHosts []string                   `json:"dashboard_hosts,omitempty"`
 	DownloadsDir   string                     `json:"downloads_dir,omitempty"` // for downloads without -to
 	DatasetsDir    string                     `json:"datasets_dir,omitempty"`  // the dataset library
+	Paths          Paths                      `json:"paths,omitzero"`          // named folders, see paths.go
 	// How the catalog queue of this machine works.
 	CatalogParallel    int      `json:"catalog_parallel,omitempty"`     // downloads at once, 2 when not set
 	CatalogBudget      string   `json:"catalog_budget,omitempty"`       // size the library may reach, such as 100g
@@ -183,6 +184,7 @@ func Load(globalPath, cwd string) (Config, error) {
 			cfg.Features, cfg.DashboardHosts = layer.Features, layer.DashboardHosts
 			cfg.Extensions = layer.Extensions
 			cfg.DownloadsDir, cfg.DatasetsDir = layer.DownloadsDir, layer.DatasetsDir
+			cfg.Paths = layer.Paths
 			cfg.Targets, cfg.Draw = layer.Targets, layer.Draw
 			cfg.CatalogParallel, cfg.CatalogBudget = layer.CatalogParallel, layer.CatalogBudget
 			cfg.CatalogApproveOver, cfg.CatalogCopyFrom = layer.CatalogApproveOver, layer.CatalogCopyFrom

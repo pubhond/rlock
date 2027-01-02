@@ -63,6 +63,7 @@ func TestEverySettingIsDescribed(t *testing.T) {
 	}{
 		"config.json":    {"config.json and .rlock.json", "match/match.go", []string{"Config", "Features", "FastLaneLimits", "DrawPatterns"}},
 		"targets":        {"config.json and .rlock.json", "match/targets.go", []string{"Target"}},
+		"paths":          {"config.json and .rlock.json", "match/paths.go", []string{"Paths", "DataPath"}},
 		"remote.json":    {"remote.json", "remote/client.go", []string{"Config", "Project", "Rule"}},
 		"ec2-adhoc.json": {"ec2-adhoc.json", "ec2/adhoc.go", []string{"Settings"}},
 		"ec2.json":       {"ec2.json", "ec2/client.go", []string{"Config"}},
