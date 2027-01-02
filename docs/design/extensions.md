@@ -200,7 +200,40 @@ These are left out until something needs them, because each is a promise to keep
 
 ## EC2
 
-To be written when it is decided.
+**Decided: EC2 and RunPod stay in the core for now.** They do not fit the contract of version 1, and the part that would fit is the small part.
+
+What they are made of, and where it lives today:
+
+| Part | Where | Fits an extension of version 1? |
+|---|---|---|
+| The commands `rlock ec2 ...` and `rlock runpod ...`, with their help | `ec2cmd.go`, `main.go`, `help.go` | yes |
+| Their part of the Machines page | `dashboard/ec2.go`, `dashboard/dashboard.go` | yes, as a panel |
+| `rlock run -target ec2\|runpod`, with `-cores`, `-memory-mb`, `-parts`, `-inputs` and `-worker` | `main.go`, `batch.go`, `batchjobs.go` | no: an extension cannot add a place to `rlock run`, or flags to it |
+| A run that waits here moves to the worker when it has room | `handoff.go`, inside the wait for the lock | no: nothing of an extension runs while a command waits for its turn, on purpose |
+| The question before a paid start, and the advice to agents | `hook`, `match/starts.go` | no, and it should not: see below |
+| Jobs of the worker in the history, and interruptions | `dashboard/ec2.go` writes the core's history | no: an extension has no way to write history |
+| The job that removes a forgotten worker (launchd) | `ec2cmd.go`, `service` | no |
+
+The code that talks to AWS and RunPod is already a package of its own (`ec2`, about 8 000 lines) that the core calls in a few places. What is left in the core is the glue above, about 1 000 lines, and that glue is the part that does not fit.
+
+Moving only the commands and the panel would make one feature live in two places, with two switches, and nobody would gain from it: without `ec2.json`, `ec2-adhoc.json` or `runpod.json` these commands already say that they are not set up and start nothing, and the help only names them in its one line of what is left out.
+
+### What is missing
+
+An extension point for **a place where a run can go**. It would need, in a later version of the contract:
+
+1. `places` in the manifest: a name for `-target`, whether it costs money, and the flags it adds to `rlock run`.
+2. Calls for it: can it take this run now (asked while the run waits, so it must be fast and must not be able to hold the wait up), send the project and start the run, follow it, bring results back.
+3. A way to record its jobs in the history, so that `rlock job` and the dashboard show them like the others.
+4. The words for the hook's advice.
+
+Each of these is a promise to every extension, and today there would be one user of it that is compiled in anyway. So we do not add it to make EC2 look like an extension. The second computer over SSH (`-target pc`) is the same kind of thing, and the point should be designed against both when there is a real third place to add.
+
+**The question before a paid start stays in the core in any case.** It is a safety rule (an agent must not start a machine that costs money), and it has to hold when an extension is off, broken or slow. A place from an extension would declare `paid`, and the core would ask.
+
+### What could be done without a new contract
+
+If a smaller core matters more than one place for one feature: `rlock ec2` and `rlock runpod` (status, list, collect, cancel, up, down) can become commands of a bundled extension with `ec2.json` and the other files as its switch, exactly as `features.catalog` still switches the catalog. Nothing is gained in what loads, since Go links the package either way. We would do this together with the place, not before.
 
 ## Build steps
 
