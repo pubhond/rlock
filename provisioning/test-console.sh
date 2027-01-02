@@ -1,9 +1,10 @@
 set -euo pipefail
 bin=$(cd "$(dirname "$0")" && pwd)
 python3 - "$bin/console.py" <<'PY'
-import contextlib, io, runpy, sys
+import contextlib, io, pathlib, runpy, sys, tempfile
 
-display = runpy.run_path(sys.argv[1])["display"]
+console = runpy.run_path(sys.argv[1])
+display = console["display"]
 cases = {
     "plain text": ("ok  \trlock/usage 5.2s", "ok  \trlock/usage 5.2s"),
     "symbols": ("✓ weeks › µs 🐳", "✓ weeks › µs 🐳"),
@@ -21,6 +22,24 @@ for name, (line, want) in cases.items():
     if got != want:
         failed = True
         print(f"{name}: got {got!r}, want {want!r}")
+
+
+class Closed(Exception):
+    pass
+
+
+def close(_):
+    raise Closed
+
+
+console["time"].sleep = close
+out = io.StringIO()
+with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(out), contextlib.suppress(Closed):
+    console["monitor"](pathlib.Path(root), ["Port 2222 is closed."])
+said = [line[len("00:00:00 "):] for line in out.getvalue().splitlines()]
+if said[:1] != ["[rlock] Port 2222 is closed."] or len(said) != 2:
+    failed = True
+    print(f"messages: got {said!r}")
 sys.exit(failed)
 PY
 echo "Console checks passed"

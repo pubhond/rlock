@@ -4,7 +4,6 @@ install -d -m 755 /run/sshd
 if ! pgrep -x dockerd >/dev/null; then
   setsid /usr/bin/dockerd </dev/null >>/var/log/rlock-docker.log 2>&1 &
 fi
-runuser -u rlock -- python3 -I /usr/local/sbin/rlock-console.py "$$" </dev/null &
 cat > /run/rlock-logs.conf <<'CONF'
 su root root
 compress

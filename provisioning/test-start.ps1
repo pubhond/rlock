@@ -25,9 +25,16 @@ function Get-NetTCPConnection {
 }
 function Start-Sleep { $state.wait-- }
 function Start-Job { }
+function Start-Process {
+  param($FilePath, $ArgumentList, [switch]$PassThru)
+  $state.log += 'window'
+  $state.window = "$FilePath $ArgumentList"
+  $window = [pscustomobject]@{ HasExited = $state.closed }
+  $window | Add-Member ScriptMethod Kill { $global:state.log += 'close' } -PassThru
+}
 function Get-CimInstance { 'zone' }
 function Write-Host { $state.said += "$args" }
-function Reset([string]$rule = '', [int]$wait = 0, [bool]$refuse = $false) { $global:state = @{ log = @(); said = @(); rule = $rule; open = $false; wait = $wait; refuse = $refuse } }
+function Reset([string]$rule = '', [int]$wait = 0, [bool]$refuse = $false) { $global:state = @{ closed = $false; window = ''; log = @(); said = @(); rule = $rule; open = $false; wait = $wait; refuse = $refuse } }
 function Start-Pc { & "$PSScriptRoot/start.ps1" -ListenAddress 192.0.2.10 }
 function Same($got, $want, [string]$what) { if ("$($got -join '|')" -ne "$($want -join '|')") { throw "${what}: got '$($got -join '|')', want '$($want -join '|')'" } }
 
@@ -39,20 +46,25 @@ foreach ($rule in '', $old, $same) {
   Start-Pc
   Same $state.open $true "port open with the rule '$rule' from before"
   Same $state.rule $same "rule after '$rule'"
-  Same $state.log[-1] 'linux' 'last step'
-  Same $state.said @() 'messages'
+  Same $state.log[-3..-1] @('window', 'linux', 'close') 'last steps'
+  Same ($state.window -like 'wsl.exe -d rlock -u rlock *rlock-console.py') $true 'window without messages'
 }
 
 Reset $same -wait 5
 Start-Pc
 Same $state.open $true 'port open when the network comes late'
-Same $state.log[-1] 'linux' 'last step when the network comes late'
+Same $state.log[-2] 'linux' 'start of Linux when the network comes late'
 
 Reset $same -wait 1000
 Start-Pc
 Same $state.open $false 'port without a network'
-Same $state.log[-1] 'linux' 'last step without a network'
-Same $state.said.Count 1 'messages without a network'
+Same $state.log[-2] 'linux' 'start of Linux without a network'
+Same ($state.window -like '*rlock-console.py "Windows does not open port 2222 on 192.0.2.10*"*') $true 'message in the window without a network'
+
+Reset
+$state.closed = $true
+Start-Pc
+Same $state.log[-2..-1] @('window', 'linux') 'last steps when the user closed the window'
 
 Reset -refuse $true
 $failed = ''
