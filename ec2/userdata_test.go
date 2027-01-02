@@ -24,18 +24,22 @@ func TestUserData(t *testing.T) {
 	until := time.Unix(1798750800, 0)
 	for name, tc := range map[string]struct {
 		key   string
+		arch  string
 		fresh bool
+		sums  [2]string
 		want  string
 	}{
-		"new disk":      {key: key, fresh: true, want: "[[ yes == yes ]]"},
-		"from snapshot": {key: key + " me@here", want: "[[ no == yes ]]"},
-		"other key":     {key: "ssh-rsa AAAA"},
-		"injection":     {key: "ssh-ed25519 AAAA'$(id)"},
-		"no key":        {},
+		"new disk":      {key: key, arch: "x86_64", fresh: true, want: "[[ yes == yes ]]", sums: [2]string{"buildx=9030", "buildx=05c8"}},
+		"from snapshot": {key: key + " me@here", arch: "x86_64", want: "[[ no == yes ]]", sums: [2]string{"trivyarch=64bit", "trivyarch=ARM64"}},
+		"other key":     {key: "ssh-rsa AAAA", arch: "x86_64"},
+		"injection":     {key: "ssh-ed25519 AAAA'$(id)", arch: "x86_64"},
+		"no key":        {arch: "x86_64"},
+		"ARM":           {key: key, arch: "arm64", fresh: true, want: "[[ yes == yes ]]", sums: [2]string{"buildx=05c8", "buildx=9030"}},
+		"no such type":  {key: key, arch: "mips"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			data, err := ec2.UserData(ec2.BootOptions{Key: tc.key, Fresh: tc.fresh, Slots: 24, Until: until})
+			data, err := ec2.UserData(ec2.BootOptions{Key: tc.key, Arch: tc.arch, Fresh: tc.fresh, Slots: 24, Until: until})
 			if tc.want == "" {
 				if err == nil {
 					t.Error("expected an error")
@@ -48,6 +52,7 @@ func TestUserData(t *testing.T) {
 			if len(data) > 16384 {
 				t.Errorf("%d bytes are too many for EC2", len(data))
 			}
+			t.Logf("%d of 16384 bytes", len(data))
 			r, err := gzip.NewReader(bytes.NewReader(data))
 			if err != nil {
 				t.Fatal(err)
@@ -57,6 +62,9 @@ func TestUserData(t *testing.T) {
 				t.Fatal(err)
 			}
 			script := string(raw)
+			if !strings.Contains(script, tc.sums[0]) || strings.Contains(script, tc.sums[1]) {
+				t.Errorf("the checksums are not those of %s only", tc.arch)
+			}
 			if left := regexp.MustCompile(`@[A-Z]+@`).FindAllString(script, -1); left != nil {
 				t.Errorf("not filled in: %v", left)
 			}

@@ -162,7 +162,7 @@ func (m Manager) start(ctx context.Context, c Config, settings Settings, s *stat
 		if found := all.snapshots(arch); len(found) > 0 {
 			b.snapshot = found[0].id
 		}
-		if b.script, err = UserData(BootOptions{Key: public, Fresh: b.snapshot == "", Slots: settings.Slots, Until: s.Until}); err != nil {
+		if b.script, err = UserData(BootOptions{Key: public, Arch: arch, Fresh: b.snapshot == "", Slots: settings.Slots, Until: s.Until}); err != nil {
 			return err
 		}
 		boots[arch] = b
