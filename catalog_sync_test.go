@@ -16,6 +16,7 @@ import (
 
 	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/download/queue"
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/remote"
 )
@@ -125,7 +126,7 @@ func TestSyncTakesItsTurn(t *testing.T) {
 	t.Setenv("RLOCK_DIR", t.TempDir())
 	fakeHub(t, "weights", "weights")
 	run(t, "add", "Org/Tiny-Model")
-	line, err := lock.Open(lock.DefaultRoot(), downloadResource)
+	line, err := lock.Open(lock.DefaultRoot(), queue.Resource)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,8 +159,8 @@ func TestInterruptedSyncIsIncomplete(t *testing.T) {
 	defer close(stuck)
 	ctx, stop := context.WithCancel(context.Background())
 	go func() { <-started; stop() }()
-	o := catalogSyncOrder{Entry: catalog.Entry{Name: "set", Description: "a", Licence: "mit"}, downloadOrder: downloadOrder{Parallel: 1, Items: []download.Item{{URL: srv.URL + "/f", Name: "f"}}}}
-	if err := syncInto(ctx, remote.Library{Dir: lib}, o, func(downloadEvent) {}); err == nil {
+	o := catalogSyncOrder{Entry: catalog.Entry{Name: "set", Description: "a", Licence: "mit"}, Order: queue.Order{Parallel: 1, Items: []download.Item{{URL: srv.URL + "/f", Name: "f"}}}}
+	if err := syncInto(ctx, remote.Library{Dir: lib}, o, func(queue.Event) {}); err == nil {
 		t.Error("want an error")
 	}
 	// Read the file itself: a library reader hides a stale state.

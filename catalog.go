@@ -16,6 +16,7 @@ import (
 
 	"github.com/pubhond/rlock/catalog"
 	"github.com/pubhond/rlock/download"
+	"github.com/pubhond/rlock/download/queue"
 	"github.com/pubhond/rlock/lock"
 	"github.com/pubhond/rlock/match"
 	"github.com/pubhond/rlock/remote"
@@ -191,7 +192,7 @@ func printEntry(e catalog.Entry) {
 // catalogSyncOrder is what the receiving side of catalog sync reads from stdin.
 type catalogSyncOrder struct {
 	Entry catalog.Entry `json:"entry"`
-	downloadOrder
+	queue.Order
 }
 
 func catalogSyncCmd(args []string) int {
@@ -206,7 +207,7 @@ func catalogSyncCmd(args []string) int {
 	case !ok:
 		return code
 	case *serve:
-		return serveOrder(os.Stdin, os.Stdout, receiveSync)
+		return queue.Serve(os.Stdin, os.Stdout, receiveSync)
 	case name == "":
 		return misused("catalog sync", "expected the name of an entry")
 	}
@@ -215,7 +216,7 @@ func catalogSyncCmd(args []string) int {
 	if err != nil {
 		return catalogFail(err)
 	}
-	order := downloadOrder{Parallel: *parallel}
+	order := queue.Order{Parallel: *parallel}
 	if order.Rate, err = download.ParseRate(cmp.Or(*rate, cfg.DownloadRate)); err != nil {
 		return catalogFail(err)
 	}
@@ -227,23 +228,23 @@ func catalogSyncCmd(args []string) int {
 		return catalogFail(err)
 	}
 	// Downloads share the internet line, so this one takes its turn as well.
-	res, err := lock.Open(lock.DefaultRoot(), downloadResource)
+	res, err := lock.Open(lock.DefaultRoot(), queue.Resource)
 	if err != nil {
 		return catalogFail(err)
 	}
 	id := identify(cwd, cfg)
 	order.Project = id.Project
-	t := turns{res: res, turn: downloadTurn, me: lock.Info{Project: id.Project, Worktree: id.Worktree, Cwd: cwd, PID: os.Getpid()}}
+	t := queue.Turns{Res: res, Turn: queue.Turn, Me: lock.Info{Project: id.Project, Worktree: id.Worktree, Cwd: cwd, PID: os.Getpid()}}
 	var place string
-	var via func(context.Context, catalogSyncOrder, func(downloadEvent)) error
+	var via func(context.Context, catalogSyncOrder, func(queue.Event)) error
 	if *pc {
 		d, err := remote.NewDownloader(remoteConfig())
 		if err != nil {
 			return catalogFail(err)
 		}
-		t.host, t.await, place = d.Host(), d.Await, d.Host()+":/datasets/"+entry.Name
-		via = func(ctx context.Context, o catalogSyncOrder, tell func(downloadEvent)) error {
-			return sendDownloads(d.ServeCommand(ctx, "catalog", "sync", "-serve"), o, tell)
+		t.Host, t.Await, place = d.Host(), d.Await, d.Host()+":/datasets/"+entry.Name
+		via = func(ctx context.Context, o catalogSyncOrder, tell func(queue.Event)) error {
+			return queue.Send(d.ServeCommand(ctx, "catalog", "sync", "-serve"), o, tell)
 		}
 	} else {
 		home, err := os.UserHomeDir()
@@ -258,7 +259,7 @@ func catalogSyncCmd(args []string) int {
 			return catalogFail(err)
 		}
 		place = filepath.Join(lib.Dir, entry.Name)
-		via = func(ctx context.Context, o catalogSyncOrder, tell func(downloadEvent)) error {
+		via = func(ctx context.Context, o catalogSyncOrder, tell func(queue.Event)) error {
 			return syncInto(ctx, lib, o, tell)
 		}
 	}
@@ -271,23 +272,23 @@ func catalogSyncCmd(args []string) int {
 	if order.Items, err = catalog.Items(files); err != nil {
 		return catalogFail(err)
 	}
-	t.me.Command = fmt.Sprintf("sync %s to %s", entry.Name, place)
+	t.Me.Command = fmt.Sprintf("sync %s to %s", entry.Name, place)
 	var results []download.Result
-	t.via = func(ctx context.Context, o downloadOrder, tell func(downloadEvent)) error {
-		return via(ctx, catalogSyncOrder{Entry: entry, downloadOrder: o}, func(e downloadEvent) {
+	t.Via = func(ctx context.Context, o queue.Order, tell func(queue.Event)) error {
+		return via(ctx, catalogSyncOrder{Entry: entry, Order: o}, func(e queue.Event) {
 			if e.Result != nil {
 				results = append(results, *e.Result)
 			}
 			tell(e)
 		})
 	}
-	code = t.run(ctx, order)
+	code = t.Run(ctx, order)
 	printSyncResults(results, place)
 	return code
 }
 
 // receiveSync is the side that receives a catalog sync on the PC.
-func receiveSync(ctx context.Context, home string, order catalogSyncOrder, tell func(downloadEvent)) error {
+func receiveSync(ctx context.Context, home string, order catalogSyncOrder, tell func(queue.Event)) error {
 	lib, err := remote.OpenLibrary(home)
 	if err != nil {
 		return err
@@ -306,7 +307,7 @@ func syncDataset(e catalog.Entry, by string) remote.Dataset {
 // syncInto puts the files of an entry into a dataset of the library. A file that
 // fails is told, not returned as an error. However it ends, the dataset says
 // whether it is complete.
-func syncInto(ctx context.Context, lib remote.Library, order catalogSyncOrder, tell func(downloadEvent)) error {
+func syncInto(ctx context.Context, lib remote.Library, order catalogSyncOrder, tell func(queue.Event)) error {
 	e := order.Entry
 	names := make([]string, len(order.Items))
 	for i, it := range order.Items {
@@ -318,7 +319,7 @@ func syncInto(ctx context.Context, lib remote.Library, order catalogSyncOrder, t
 	}
 	failed := order.Failed
 	f := download.New(dir, order.Rate, order.Parallel)
-	err = follow(f, func(report func(download.Result)) error { return catalog.Fetch(ctx, f, order.Items, report) }, func(ev downloadEvent) {
+	err = queue.Follow(f, func(report func(download.Result)) error { return catalog.Fetch(ctx, f, order.Items, report) }, func(ev queue.Event) {
 		failed = failed || ev.Result != nil && ev.Result.Error != ""
 		tell(ev)
 	})
